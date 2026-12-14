@@ -4,6 +4,7 @@ import '../i18n/l10n.dart';
 import '../core/orbat.dart';
 import '../core/sidc.dart';
 import '../core/sidc_tables.dart';
+import 'theme/onyx_tokens.dart';
 
 /// 编制树可视化 —— 每个节点展示名称、SIDC 解读与校验状态
 class TreeView extends StatefulWidget {
@@ -16,6 +17,9 @@ class TreeView extends StatefulWidget {
 
   /// 行尾「编辑」回调：路径格式与校验器一致（根/第1旅/第2营），可直接用于补丁式修改
   final void Function(OrbatNode node, String path)? onEditNode;
+  final void Function(OrbatNode node, String path, Offset globalPosition)?
+      onContextMenu;
+  final void Function(OrbatNode node, String path)? onMoveRequest;
 
   const TreeView({
     super.key,
@@ -23,6 +27,8 @@ class TreeView extends StatefulWidget {
     this.report,
     this.focusPath,
     this.onEditNode,
+    this.onContextMenu,
+    this.onMoveRequest,
   });
 
   @override
@@ -81,6 +87,9 @@ class _TreeViewState extends State<TreeView> {
     List<Widget> out,
   ) {
     final theme = Theme.of(context);
+    final onyx = theme.extension<OnyxSemanticColors>() != null;
+    final colors =
+        theme.extension<OnyxSemanticColors>() ?? OnyxSemanticColors.dark;
     final nodeIssues = issues[path] ?? const <ValidationIssue>[];
     final reds = nodeIssues.where((i) => i.level == 'red').length;
     final warns = nodeIssues.where((i) => i.level == 'warn').length;
@@ -90,21 +99,27 @@ class _TreeViewState extends State<TreeView> {
     final selected = _selectedPath == path;
 
     // 层级色带
-    final depthColor = _depthColor(depth);
+    final depthColor = _depthColor(depth, onyx: onyx, colors: colors);
 
     out.add(
       Material(
         color: selected
-            ? theme.colorScheme.primary.withValues(alpha: 0.08)
+            ? (onyx
+                ? colors.sheet
+                : theme.colorScheme.primary.withValues(alpha: 0.08))
             : Colors.transparent,
         child: InkWell(
           onTap: () => setState(() => _selectedPath = selected ? null : path),
+          onSecondaryTapDown: widget.onContextMenu == null
+              ? null
+              : (TapDownDetails d) =>
+                  widget.onContextMenu!(node, path, d.globalPosition),
           child: Padding(
             padding: EdgeInsets.only(
-              left: 8.0 + depth * 18,
-              top: 6,
-              bottom: 6,
-              right: 8,
+              left: (onyx ? 6.0 : 8.0) + depth * (onyx ? 14 : 18),
+              top: onyx ? 5 : 6,
+              bottom: onyx ? 5 : 6,
+              right: onyx ? 6 : 8,
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -154,18 +169,31 @@ class _TreeViewState extends State<TreeView> {
                                   ? '(无名)'
                                   : node.uniqueDesignation),
                               style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: depth <= 1
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
+                                fontSize: onyx ? 13.5 : 13,
+                                fontWeight: onyx
+                                    ? (depth <= 1
+                                        ? FontWeight.w700
+                                        : FontWeight.w400)
+                                    : (depth <= 1
+                                        ? FontWeight.w600
+                                        : FontWeight.w400),
+                                color: onyx
+                                    ? (selected ? colors.ink : colors.ink2)
+                                    : null,
                               ),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           if (reds > 0)
-                            _badge('红牌 $reds', Colors.red)
+                            _badge(
+                              '红牌 $reds',
+                              onyx ? colors.validationRed : Colors.red,
+                            )
                           else if (warns > 0)
-                            _badge('警告 $warns', Colors.orange),
+                            _badge(
+                              '警告 $warns',
+                              onyx ? colors.validationAmber : Colors.orange,
+                            ),
                         ],
                       ),
                       const SizedBox(height: 2),
@@ -173,14 +201,30 @@ class _TreeViewState extends State<TreeView> {
                         _describeSidc(node.sidc),
                         style: TextStyle(
                           fontSize: 11,
-                          color: theme.hintColor,
+                          color: onyx ? colors.ink3 : theme.hintColor,
                           fontFamily: 'Consolas',
+                          fontFeatures: onyx
+                              ? const <FontFeature>[
+                                  FontFeature.tabularFigures()
+                                ]
+                              : null,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),
                 ),
+                if (widget.onMoveRequest != null)
+                  IconButton(
+                    tooltip: tr('移动到…'),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 28, minHeight: 28),
+                    onPressed: () => widget.onMoveRequest!(node, path),
+                    icon: Icon(Icons.drive_file_move_outline,
+                        size: 15, color: onyx ? colors.ink3 : theme.hintColor),
+                  ),
                 if (widget.onEditNode != null)
                   IconButton(
                     tooltip: tr('编辑名称 / 注释 / 编码'),
@@ -190,14 +234,17 @@ class _TreeViewState extends State<TreeView> {
                         const BoxConstraints(minWidth: 28, minHeight: 28),
                     onPressed: () => widget.onEditNode!(node, path),
                     icon: Icon(Icons.edit_outlined,
-                        size: 15, color: theme.hintColor),
+                        size: 15, color: onyx ? colors.ink3 : theme.hintColor),
                   ),
                 if (hasChildren)
                   Padding(
                     padding: const EdgeInsets.only(left: 6, top: 3),
                     child: Text(
                       '${node.children.length}',
-                      style: TextStyle(fontSize: 11, color: theme.hintColor),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: onyx ? colors.ink3 : theme.hintColor,
+                      ),
                     ),
                   ),
               ],
@@ -214,13 +261,18 @@ class _TreeViewState extends State<TreeView> {
 
     if (!collapsed) {
       for (final child in node.children) {
-        _buildRows(context, child, '$path/${child.uniqueDesignation}',
-            depth + 1, issues, out);
+        _buildRows(
+            context,
+            child,
+            '$path/${escapePathSeg(child.uniqueDesignation)}',
+            depth + 1,
+            issues,
+            out);
       }
     }
   }
 
-  Widget _badge(String text, MaterialColor color) {
+  Widget _badge(String text, Color color) {
     return Container(
       margin: const EdgeInsets.only(left: 6),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -228,23 +280,27 @@ class _TreeViewState extends State<TreeView> {
         color: color.withValues(alpha: 0.15),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Text(text, style: TextStyle(fontSize: 10, color: color.shade300)),
+      child: Text(text, style: TextStyle(fontSize: 10, color: color)),
     );
   }
 
   Widget _detailCard(BuildContext context, OrbatNode node,
       List<ValidationIssue> issues, int depth) {
     final theme = Theme.of(context);
+    final onyx = theme.extension<OnyxSemanticColors>() != null;
+    final colors =
+        theme.extension<OnyxSemanticColors>() ?? OnyxSemanticColors.dark;
     final sidc = Sidc.parse(node.sidc);
     return Container(
       margin: EdgeInsets.only(
           left: 40.0 + depth * 18, right: 12, top: 2, bottom: 8),
-      padding: const EdgeInsets.all(12),
+      padding: EdgeInsets.all(onyx ? 14 : 12),
       decoration: BoxDecoration(
-        color:
-            theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: theme.dividerColor),
+        color: onyx
+            ? colors.sheet
+            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(onyx ? OnyxRadii.row : 8),
+        border: onyx ? null : Border.all(color: theme.dividerColor),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -275,8 +331,9 @@ class _TreeViewState extends State<TreeView> {
                     '${i.level == 'red' ? '●' : '○'} ${i.message}',
                     style: TextStyle(
                       fontSize: 11,
-                      color:
-                          i.level == 'red' ? Colors.redAccent : Colors.orange,
+                      color: i.level == 'red'
+                          ? (onyx ? colors.validationRed : Colors.redAccent)
+                          : (onyx ? colors.validationAmber : Colors.orange),
                     ),
                   ),
                 )),
@@ -319,7 +376,21 @@ class _TreeViewState extends State<TreeView> {
         '${kEchelon[s.echelon] ?? s.echelon} · ${s.entityName}';
   }
 
-  Color _depthColor(int depth) {
+  Color _depthColor(
+    int depth, {
+    required bool onyx,
+    required OnyxSemanticColors colors,
+  }) {
+    if (onyx) {
+      final palette = <Color>[
+        colors.ink,
+        colors.ink2,
+        colors.ink3,
+        colors.lift,
+        colors.key,
+      ];
+      return palette[depth.clamp(0, palette.length - 1)];
+    }
     const palette = [
       Color(0xFF2E6BE6),
       Color(0xFF00A6A6),

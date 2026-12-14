@@ -38,6 +38,22 @@ class SelfCheckResult {
   int get warnCount => items.where((i) => !i.ok && i.optional).length;
 }
 
+/// One step of a running self-check, for a determinate progress ring.
+class SelfCheckProgress {
+  final int completed;
+  final int total;
+  final String label;
+
+  const SelfCheckProgress({
+    required this.completed,
+    required this.total,
+    required this.label,
+  });
+
+  double get value =>
+      total <= 0 ? 0 : (completed / total).clamp(0.0, 1.0).toDouble();
+}
+
 class SelfCheck {
   /// [renderScriptPath] 用户在设置里配置的渲染脚本路径
   /// [apiKey] 当前的 API Key（只判断是否为空，不发请求）
@@ -49,8 +65,16 @@ class SelfCheck {
     String? outputDir,
     int? mode,
     Future<CheckItem> Function()? androidSmoke,
+    void Function(SelfCheckProgress progress)? onProgress,
   }) async {
     final items = <CheckItem>[];
+    final int total = smokeRender ? 10 : 9;
+    void report(String label) => onProgress?.call(SelfCheckProgress(
+          completed: items.length,
+          total: total,
+          label: label,
+        ));
+    report(tr('准备'));
     final log = AppLogger.instance;
     log.section('环境自检');
     // 安卓端：出图走内置 WebView 线上渲染，Node/浏览器/渲染脚本三项均不适用
@@ -97,6 +121,7 @@ class SelfCheck {
       }
     }
 
+    report(tr('检查浏览器'));
     // ---------- 2. 浏览器 ----------
     if (isAndroid) {
       items.add(CheckItem(
@@ -114,6 +139,7 @@ class SelfCheck {
       ));
     }
 
+    report(tr('检查渲染脚本'));
     // ---------- 3. 渲染脚本 ----------
     if (isAndroid) {
       items.add(CheckItem(
@@ -143,6 +169,7 @@ class SelfCheck {
       }
     }
 
+    report(tr('检查 API Key'));
     // ---------- 4. API Key ----------
     // 模式三（Agent 全权）不需要软件 API：列为可选提示而非失败项
     final key = apiKey?.trim() ?? '';
@@ -157,6 +184,7 @@ class SelfCheck {
       fix: key.isEmpty && !keyOptional ? '在设置里填入 API Key' : null,
     ));
 
+    report(tr('检查工作目录'));
     // ---------- 5. 目录可写 ----------
     final logDir = log.logDirPath;
     final snapDir = log.snapshotDirPath;
@@ -168,6 +196,10 @@ class SelfCheck {
       fix: writable ? null : '检查磁盘权限，或以管理员身份运行一次',
     ));
 
+    report(tr('检查运行环境'));
+    items.add(checkRuntimeEnvironment(isAndroid: isAndroid));
+
+    report(tr('检查输出目录'));
     // ---------- 6. 输出目录（编制档案） ----------
     // Windows：检查"当前工作目录是否可写"（输出路径由用户在出图时选择）
     // 安卓：Directory.current 是 / 永远不可写，改查实际使用的输出归档目录
@@ -214,6 +246,7 @@ class SelfCheck {
       ));
     }
 
+    report(tr('检查网络'));
     // ---------- 7. 网络（可选，不算失败） ----------
     final Uri? apiUri = Uri.tryParse((apiBaseUrl ?? '').trim());
     final String apiHost =
@@ -230,6 +263,7 @@ class SelfCheck {
       fix: dsOk ? null : '识图需要联网访问 $apiHost',
     ));
 
+    report(tr('检查渲染站点'));
     final saOk = await _tcpReachable('spatialillusions.com', 443);
     items.add(CheckItem(
       name: tr('渲染站点连通'),
@@ -244,10 +278,14 @@ class SelfCheck {
     // 但站点改版、浏览器被策略禁用、node 版本不兼容，都会让这些检查全绿却出不了图。
     // 这一项用内置的 3 节点固定 JSON 真渲染一次，把"能不能出图"变成确定性结论。
     if (smokeRender) {
+      report(tr('出图冒烟（真渲染一次）'));
       items.add(await _smokeRender(
           nodePath: isAndroid ? null : nodePath,
           script: isAndroid ? null : (script ?? _bundledScript()),
           androidSmoke: androidSmoke));
+      report(tr('完成'));
+    } else {
+      report(tr('完成'));
     }
 
     for (final i in items) {
@@ -259,6 +297,65 @@ class SelfCheck {
   }
 
   // ---------- 工具 ----------
+
+  /// 运行环境检查：配置目录 / 临时目录是否可写。
+  ///
+  /// 低完整性进程（被沙箱、安全软件或受限令牌启动）会出现：
+  ///   · %APPDATA% 写不进去 → 设置永远保存不了、每次启动都重新自检；
+  ///   · %TEMP% 写不进去 → Chrome 的沙箱初始化失败并直接崩溃（0x80000003）；
+  /// 这时只报"渲染脚本报错"会把人带偏，所以单独列一项并给出修复命令。
+  static CheckItem checkRuntimeEnvironment({
+    bool isAndroid = false,
+    String? appDataPath,
+    String? tempPath,
+    String? exeDir,
+  }) {
+    final name = tr('运行环境');
+    if (isAndroid) {
+      return CheckItem(
+        name: name,
+        ok: true,
+        detail: tr('安卓端由系统权限管理'),
+      );
+    }
+
+    final appData = appDataPath ?? Platform.environment['APPDATA'];
+    final temp = tempPath ?? Directory.systemTemp.path;
+    final checks = <MapEntry<String, bool>>[
+      if (appData != null && appData.trim().isNotEmpty)
+        MapEntry(tr('配置目录'), _dirWritable('$appData/OrbatGenerator')),
+      MapEntry(tr('临时目录'), _dirWritable(temp)),
+    ];
+    final bad = checks.where((e) => !e.value).map((e) => e.key).toList();
+    final ok = bad.isEmpty;
+    final separator = L10n.isEn ? ', ' : '、';
+    final dir = exeDir ?? File(Platform.resolvedExecutable).parent.path;
+    return CheckItem(
+      name: name,
+      ok: ok,
+      detail: ok
+          ? tr('配置目录、临时目录可写')
+          : '${bad.join(separator)} ${tr('不可写（可能是沙箱或低完整性运行）')}',
+      fix: ok
+          ? null
+          : '${tr('请从普通桌面启动，并检查安全软件/沙箱限制')}。'
+              'icacls "$dir" /setintegritylevel (OI)(CI)Medium /T',
+    );
+  }
+
+  static bool _dirWritable(String path) {
+    try {
+      final dir = Directory(path);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final probe =
+          File('${dir.path}${Platform.pathSeparator}.write_probe_$pid');
+      probe.writeAsStringSync('ok');
+      probe.deleteSync();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// 微型出图冒烟：3 个节点的固定 JSON → 调渲染脚本 → 检查 PNG 真的产出了。
   ///
@@ -344,8 +441,8 @@ class SelfCheck {
           'SCALE': '1',
           'RENDER_PORT': '9426',
         },
-        stdoutEncoding: const SystemEncoding(),
-        stderrEncoding: const SystemEncoding(),
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
       ).timeout(const Duration(seconds: 150));
 
       final png = File('$outBase.png');
@@ -387,53 +484,71 @@ class SelfCheck {
     } finally {
       AppLogger.instance
           .info('selfcheck', 'smoke: ${sw.elapsedMilliseconds}ms');
-      try {
-        for (final e in tmp?.listSync() ?? const <FileSystemEntity>[]) {
+      if (tmp != null) {
+        // Profile 可能还被 Chrome 子进程短暂占用，重试几次；最坏留到下次启动清理。
+        for (var i = 0; i < 3; i++) {
           try {
-            e.deleteSync(recursive: true);
+            if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+            break;
           } catch (_) {
-            // 浏览器 profile 有时还占着句柄，留着下次覆盖
+            await Future<void>.delayed(const Duration(milliseconds: 200));
           }
         }
-      } catch (_) {}
+      }
     }
   }
 
-  /// 找一个**确实可写**的临时目录。
+  /// 找一个**确实可写**的临时目录，并为本次自检创建唯一子目录。
   ///
   /// 不能直接用 systemTemp：本机（以及部分企业的受控环境）对新 exe 限制写外部目录，
   /// 会报 errno 5；安装版装进 Program Files 时同理。所以按
   /// 系统临时 → 当前目录 → exe 同级 tmp 依次试写，全失败才抛错。
+  ///
+  /// 目录名带 pid + 时间戳：旧版所有实例共用 `orbat_smoke/`，两个自检同时跑时
+  /// 会互相删掉对方的 profile / DevToolsActivePort，表现为 40 秒等待后失败。
   static Directory _makeWorkDir() {
+    final tag = '${pid}_${DateTime.now().millisecondsSinceEpoch}';
     final candidates = <String>[
       Directory.systemTemp.path,
       Directory.current.path,
       '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}tmp',
     ];
+    final errors = <String>[];
     for (final base in candidates) {
       try {
-        // 固定目录名（不带时间戳）：自检每次启动都跑，带时间戳会在失败时
-        // 攒下一堆 15MB 的浏览器 profile（实测 Chrome 句柄释放慢，删不干净）
-        final d = Directory('$base${Platform.pathSeparator}orbat_smoke');
-        if (d.existsSync()) {
-          for (final e in d.listSync()) {
-            try {
-              e.deleteSync(recursive: true);
-            } catch (_) {
-              // 旧的删不掉不影响本次（文件名固定，会被覆盖）
-            }
-          }
-        }
+        _cleanupStaleSmokeDirs(base);
+        final d = Directory('$base${Platform.pathSeparator}orbat_smoke_$tag');
         d.createSync(recursive: true);
         final probe = File('${d.path}${Platform.pathSeparator}.probe');
         probe.writeAsStringSync('ok');
         probe.deleteSync();
+        AppLogger.instance.info('selfcheck', 'smoke workdir: ${d.path}');
         return d;
-      } catch (_) {
-        // 换下一个候选
+      } catch (e) {
+        errors.add('$base: $e');
       }
     }
-    throw const FileSystemException('找不到可写的临时目录（系统临时/当前目录/exe同级均不可写）');
+    throw FileSystemException(
+        '找不到可写的临时目录（系统临时/当前目录/exe同级均不可写）: ${errors.join('; ')}');
+  }
+
+  /// 清掉 6 小时前的自检残留目录（失败的 Chrome profile 最多 15MB）。
+  static void _cleanupStaleSmokeDirs(String base) {
+    try {
+      final cutoff = DateTime.now().subtract(const Duration(hours: 6));
+      for (final e in Directory(base).listSync()) {
+        if (e is! Directory) continue;
+        final name = e.path.split(Platform.pathSeparator).last;
+        if (name != 'orbat_smoke' && !name.startsWith('orbat_smoke_')) {
+          continue;
+        }
+        try {
+          if (e.statSync().modified.isBefore(cutoff)) {
+            e.deleteSync(recursive: true);
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
   }
 
   static String _tail(String s, int max) {

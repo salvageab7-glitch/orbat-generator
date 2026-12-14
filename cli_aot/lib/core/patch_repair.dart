@@ -172,8 +172,8 @@ PatchResult applyPatches(OrbatNode root, List<NodePatch> patches) {
           .map((c) => fix(
               c,
               canonicalPath.isEmpty
-                  ? c.uniqueDesignation
-                  : '$canonicalPath/${c.uniqueDesignation}'))
+                  ? escapePathSeg(c.uniqueDesignation)
+                  : '$canonicalPath/${escapePathSeg(c.uniqueDesignation)}'))
           .toList(),
     );
   }
@@ -186,7 +186,7 @@ bool _pathExists(OrbatNode root, List<String> segs) {
   for (final seg in segs) {
     OrbatNode? next;
     for (final c in cur.children) {
-      if (c.uniqueDesignation == seg) {
+      if (escapePathSeg(c.uniqueDesignation) == seg) {
         next = c;
         break;
       }

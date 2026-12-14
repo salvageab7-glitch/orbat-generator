@@ -28,7 +28,8 @@ String get appDirPath {
 }
 
 /// 默认输出归档目录的绝对路径（不保证已创建）
-String get defaultArchiveDir => '$appDirPath${Platform.pathSeparator}$kArchiveDirName';
+String get defaultArchiveDir =>
+    '$appDirPath${Platform.pathSeparator}$kArchiveDirName';
 
 /// 解析结果的进程内缓存：outputDir 在 build() 里被反复读取，
 /// 每次都做写入探测会拖慢界面，所以只解析一次。

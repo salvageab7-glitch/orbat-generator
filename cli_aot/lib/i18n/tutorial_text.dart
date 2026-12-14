@@ -27,9 +27,9 @@ const String kTutorialZh = '''
 ────────────────────────────
 二、三种使用模式（第一次启动会让你选，之后可在设置里改）
 ────────────────────────────
-模式一 · 纯软件
+识图生成（模式一）
   在本软件界面里识图、校验、出图。需要 DeepSeek API Key。
-模式二 · 软件 + CLI（仅桌面端；Android 不支持）
+命令行（模式二）（仅桌面端；Android 不支持）
   软件里配 Key，命令行 orbat-cli 交给脚本或 Agent 调用。需要 API Key。
 模式三 · Agent 插件
   用 orbat-cli prompts 导出提示词，交给外部 Agent 识图；
@@ -171,7 +171,7 @@ Input can be an image, or text pasted from a table.
 ────────────────────────────
 Mode 1 · Standalone app
   Recognise, validate and render inside this app. Needs a DeepSeek API key.
-Mode 2 · App + CLI (desktop only; not supported on Android)
+CLI (Mode 2) (desktop only; not supported on Android)
   The app holds the key; scripts or agents drive orbat-cli. Needs an API key.
 Mode 3 · Agent plugin
   Export prompts with orbat-cli prompts and let an external agent recognise the

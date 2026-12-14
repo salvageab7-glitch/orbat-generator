@@ -57,6 +57,15 @@ test('output bases prefer the session workspace before legacy user folders', () 
     fallbackOutput: fallback,
   }), ['D:\\explicit']);
   assert.deepEqual(resolveOutputBases({ preferredOutput: preferred, fallbackOutput: preferred }), [preferred]);
+  assert.deepEqual(resolveOutputBases({
+    workspaceDirectory: workspace,
+    preferredOutput: preferred,
+    fallbackOutput: fallback,
+    allowLegacyOutput: false,
+  }), [
+    'C:\\work\\session\\编制插件产物仓库',
+    fallback,
+  ]);
 });
 
 test('readInputText accepts inline JSON, absolute paths and workspace-relative paths', async () => {
@@ -217,6 +226,10 @@ test('Host adapter registers dependency-free raw-schema tools with visible struc
     { name: 'TypeError' },
   );
   assert.deepEqual(registered[0].output.schema.required, ['success', 'summary']);
+  assert.deepEqual(registered[0].output.schema.properties.outcome.enum, ['rendered', 'validation_failed', 'error']);
+  assert.ok(registered[0].output.schema.properties.rendered);
+  assert.ok(registered[0].output.schema.properties.shouldPresent);
+  assert.ok(registered[0].output.schema.properties.outputDirectoryResolved);
   assert.match(registered[0].description, /在生成或修改编制 JSON 后校验/);
   await assert.rejects(
     registered[0].execute({ json: '' }, { signal: new AbortController().signal }),

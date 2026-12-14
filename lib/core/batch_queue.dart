@@ -122,8 +122,7 @@ class BatchQueue {
   List<BatchTask> get tasks => List.unmodifiable(_tasks);
 
   int get total => _tasks.length;
-  int get doneCount =>
-      _tasks.where((t) => t.status == BatchStatus.done).length;
+  int get doneCount => _tasks.where((t) => t.status == BatchStatus.done).length;
   int get failedCount =>
       _tasks.where((t) => t.status == BatchStatus.failed).length;
   int get finishedCount => _tasks.where((t) => t.isFinished).length;
@@ -163,11 +162,14 @@ class BatchQueue {
       }
 
       final task = _tasks[i];
-      if (task.status == BatchStatus.done ||
-          task.status == BatchStatus.skipped) continue;
+      if (task.status == BatchStatus.done || task.status == BatchStatus.skipped)
+        continue;
 
       final sw = Stopwatch()..start();
-      _update(i, task, status: BatchStatus.running, stage: '准备中', attempts: task.attempts + 1);
+      _update(i, task,
+          status: BatchStatus.running,
+          stage: '准备中',
+          attempts: task.attempts + 1);
 
       try {
         final result = await runner(task, (stage) {
@@ -189,9 +191,10 @@ class BatchQueue {
               svgPath: result.svgPath,
               jsonPath: result.jsonPath,
               error: null);
-          log.info('batch',
+          log.info(
+              'batch',
               '[${i + 1}/${_tasks.length}] ✓ ${task.displayName} '
-              '${result.nodeCount ?? 0} 节点 ${sw.elapsed.inSeconds}s');
+                  '${result.nodeCount ?? 0} 节点 ${sw.elapsed.inSeconds}s');
         } else {
           _update(i, task,
               status: BatchStatus.failed,
@@ -211,8 +214,7 @@ class BatchQueue {
       _notifyAll();
     }
 
-    log.info('batch',
-        '批量结束: 成功 $doneCount / 失败 $failedCount / 总 $total');
+    log.info('batch', '批量结束: 成功 $doneCount / 失败 $failedCount / 总 $total');
   }
 
   /// 重试单个失败任务（不重跑整批）
@@ -227,7 +229,9 @@ class BatchQueue {
     final sw = Stopwatch()..start();
 
     _update(idx, task,
-        status: BatchStatus.running, stage: '重试中', error: null,
+        status: BatchStatus.running,
+        stage: '重试中',
+        error: null,
         attempts: task.attempts + 1);
 
     try {

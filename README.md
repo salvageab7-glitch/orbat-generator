@@ -1,101 +1,141 @@
-# 编制生成器 / ORBAT Generator
+# 编制图生成器
 
-把编制结构图或文字资料转成结构化 ORBAT JSON（30 位 SIDC），再调用线上渲染器输出 PNG/SVG。支持 Windows、Android，并附带 DSH Desktop Agent 插件。
-
-当前版本：**0.3.7-beta 公开测试版**。
-
-## 功能概览
-
-- 识图 / 文字 → ORBAT JSON（OpenAI 兼容 API；DeepSeek / OpenCode Go 等）
-- 本地规则引擎生成/校正 30 位 SIDC，名称—码一致性审计
-- 红牌校验 + 补丁式修复（不重写整棵树）
-- 调用线上渲染器出 PNG/SVG
-- 树视图就地编辑名称、注释、编码
-- 中英双语界面与教程
-- 模式三：外部 Agent 识图/出图，无需软件 API Key
-- CLI（`orbat-cli.exe`）供外部 Agent 调用
-- DSH Desktop 插件：`orbat_validate_json` / `orbat_render_json` / `orbat_workflow_self_check`
-
-## 0.3.7-beta 重点改动
-
-- 模式三 P0/P1/P2：自动扫描、runId 状态、deliverable、PNG 质量、时间戳产物、红牌阻断、日志诊断
-- `validate-only`、JSON Schema、码表缺口、大图整图布局、批量重扫/去重
-- CLI 正常日志 14 天 + 独立错误报告；新增 `logs` 命令
-- 设置页“服务类型”：DeepSeek / OpenAI 兼容（含 OpenCode Go）
-- “读取模型列表”，OpenCode Go 自动标记 vision
-- OpenCode Go：`x-opencode-session` + `thinking:disabled`
-- `commandLevels` 2/3（默认 3）
-- 设置页底部显示版本号
-
-## 下载
-
-请到 [Releases](https://github.com/salvageab7-glitch/orbat-generator/releases/tag/v0.3.7-beta) 下载：
-
-| 附件 | 说明 |
-|---|---|
-| `orbat-generator-v0.3.7-beta-full-setup.exe` | Windows 完整版安装器（内置 Node.js，自动检测 VC++） |
-| `orbat-generator-v0.3.7-beta-lite-setup.exe` | Windows 精简版安装器（需自备 Node.js ≥24） |
-| `orbat-agent-v0.3.7-beta-dsh-plugin.zip` | DSH Desktop 插件包，解压后 Plugin Manager 安装 |
-| `orbat-agent-v0.3.7-beta-dsh-plugin.tgz` | DSH 插件 npm 包形式 |
-| `orbat-generator-v0.3.7-beta-android-debug.apk` | Android 侧载测试包（debug 签名） |
-| `SHA256SUMS.txt` | 附件 SHA-256 校验值 |
+把编制图图片或文字资料，通过 DeepSeek 转写成结构化 ORBAT JSON，再调用线上渲染器出图。
+目标平台：Windows、Android。
 
 ## 目录结构
 
-```text
-lib/                 # Flutter / 纯 Dart 源码
-  core/              # 规则引擎、SIDC、数据模型、校验、自动修复
-  ai/                # 提示词、OpenAI 兼容客户端、模型列表
-  render/            # 线上渲染器调用
-  cli/               # orbat-cli 源码
-  ui/                # 主界面与树视图
-  pipeline.dart      # 业务编排
-windows/             # Windows Runner
-android/             # Android 工程
-cli_aot/             # CLI AOT 构建副本
-runtime/             # Node 渲染脚本
-test/                # 单元测试、引擎自检、端到端测试
-docs/                # 发布说明、CLI/模式三/安卓文档
-dsh-orbat-plugin/    # DSH Desktop 插件源码与打包产物
+```
+app/
+  lib/
+    core/         # 核心规则引擎（纯 Dart，无 Flutter 依赖）
+      sidc_tables.dart    # 手写中文码表 + 关键词映射
+      sidc_entities.dart  # milsymbol 全量实体码（自动生成，勿手改）
+      sidc.dart           # SIDC 构造/解析/解读
+      orbat.dart          # 数据模型、7 键归一化、红牌校验
+    ai/
+      prompt.dart          # system prompt（规则固化）
+      deepseek_client.dart # DeepSeek 客户端（视觉 + JSON Output + 兜底）
+    render/
+      renderer.dart        # 调用线上渲染器出图
+    pipeline.dart          # 业务编排（生成 → 校验 → 自我修复 → 出图）
+    services/
+      settings_store.dart  # 配置存储（API Key、脚本路径）
+    ui/
+      home_page.dart       # 主界面
+      tree_view.dart       # 编制树可视化
+    main.dart
+  runtime/                 # 随软件分发的渲染脚本（Node，仅用内置模块）
+    render_orbat.js
+    cdp.js
+  test/                    # 自检与端到端测试
+  docs/                    # 踩坑记录
 ```
 
-## 开发
+## 单一信源（重要）
+
+`app/lib` 是唯一 Dart 源。`app/cli_aot/lib` 是生成物，**不要手工编辑**；修改 `app/lib` 后运行：
 
 ```powershell
-cd app
-C:\flutter\bin\flutter.bat pub get
-C:\flutter\bin\flutter.bat run -d windows
+# 只检查，不写文件
+C:\flutter\bin\cache\dart-sdk\bin\dart.exe run tool/sync_cli_sources.dart --check --skills
+
+# 同步 CLI 源
+C:\flutter\bin\cache\dart-sdk\bin\dart.exe run tool/sync_cli_sources.dart
 ```
 
-CLI：
+`scripts/build_cli.sh` 会在构建前自动同步。本地门禁：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install_git_hooks.ps1
+```
+
+规则、例外和故障处理见 [`docs/source-of-truth.md`](docs/source-of-truth.md)。
+
+## 环境要求
+
+| 项 | 要求 | 用途 |
+|---|---|---|
+| Flutter | 3.50+ | 构建 Windows / Android 界面 |
+| Visual Studio | 2022 生成工具 + C++ 工作负载 | Windows 桌面构建必需 |
+| Node.js | **≥ 24** | 出图脚本（低版本会无界挂起） |
+| Chrome / Edge | 任意近期版本 | 出图时由脚本自动驱动 |
+| DeepSeek API Key | — | 填写在软件设置里 |
+
+Android 构建另需 Android SDK + JDK。
+
+## 开发运行
 
 ```bash
 cd app
-bash scripts/build_cli.sh /c/orbat-build-test/orbat-cli.exe
+flutter pub get
+flutter run -d windows
 ```
 
-测试：
+## 构建
 
-```powershell
+### ⚠️ 中文路径会卡住 Release 构建
+
+`flutter build windows --release` 在**含中文的路径**下会失败于 Dart AOT 阶段：
+```
+CUSTOMBUILD : error : Unable to read file: ...app.dill
+```
+原因是 MSBuild 在 GBK 代码页下解析 UTF-8 路径出错。`--debug` 不受影响。
+
+**解法**：把项目复制到纯 ASCII 路径构建，产物再拷回。
+
+```bash
+# 在 ASCII 路径构建
+cp -r lib windows android runtime test pubspec.yaml pubspec.lock <ASCII 构建目录>/
+cd <ASCII 构建目录> && flutter pub get && flutter build windows --release
+
+# 部署脚本并回拷
+cp -r runtime build/windows/x64/runner/Release/
+cp -r build/windows/x64/runner/Release/* "<目标目录>"
+```
+
+### Debug 构建（中文路径下可用）
+
+```bash
 cd app
-C:\flutter\bin\dart.bat run test\engine_selfcheck.dart
-C:\flutter\bin\dart.bat run test\stability_selfcheck.dart
-C:\flutter\bin\dart.bat run test\schema_selfcheck.dart
+flutter build windows --debug
 ```
 
-## 环境
+产物在 `build/windows/x64/runner/Debug/`。**必须把 `runtime/` 复制到该目录**，
+否则出图提示找不到脚本。程序也会自动探测 exe 同级的 `runtime/`。
 
-- Windows 10/11 64 位；Android 7.0+
-- Edge / Chrome
-- Node.js ≥ 24（插件会自动准备固定版本）
-- 模式一/二识图需要 OpenAI 兼容 API Key；模式三不需要软件 API
+Android：
+```bash
+flutter build apk --release
+```
 
-## 已知问题
+Release 构建默认不签名。正式分发前请配置以下环境变量后再构建：
+`ORBAT_RELEASE_KEYSTORE`（keystore 文件路径）、`ORBAT_RELEASE_STORE_PASSWORD`、
+`ORBAT_RELEASE_KEY_ALIAS`、`ORBAT_RELEASE_KEY_PASSWORD`。四项必须全部设置；部分设置时 Gradle 会失败，
+全部未设置时只生成未签名产物。请勿将 keystore 或密码提交到仓库。
 
-- Android 使用 debug 签名，仅用于公开测试。
-- 渲染依赖 `spatialillusions.com`，站点不可用时无法出图。
-- 普通 OpenAI 兼容服务的 `/models` 能力元数据不统一。
+## 自检（不需要 Flutter，纯 Dart 即可跑）
 
-## 开源
+```bash
+cd app
+dart run test/engine_selfcheck.dart   # 核心引擎，30 项
+dart run test/ai_selfcheck.dart       # AI 模块，15 项
+```
 
-MIT License · 署名 LStR-40
+## 端到端测试
+
+```bash
+# 1) 真实 API 识别（会花钱，一次几分钱）
+DEEPSEEK_API_KEY=sk-xxx dart run test/live_api.dart <图片.png> out.json
+
+# 2) JSON 出图（需联网 + node ≥ 24）
+dart run test/e2e_render.dart out.json <输出基名>
+```
+
+## 关键设计
+
+- **SIDC 主实体码语义依赖符号集**：`10`=陆地用 `13031000` 前缀，`01`=空中用 `13030100`。
+  校验器按符号集查不同的全量表。详见 `docs/踩坑与设计决策.md`。
+- **出图只走线上渲染器**：spatialillusions 的排版算法闭源，本地无法 1:1 复现。
+- **自我修复循环**：生成后本地校验，有红牌就把具体错误回传给模型修复，最多 2 轮。
+- **人工兜底**：JSON 编辑页可直接改，改完校验/出图。

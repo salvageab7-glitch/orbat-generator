@@ -1,7 +1,7 @@
 name: orbat_core
 description: ORBAT 编制图生成器 —— Windows / Android 双端
 publish_to: none
-version: 0.3.7-beta+307
+version: 0.3.9-beta+309
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -20,6 +20,8 @@ dependencies:
   # （path_provider 已弃用：其 2.3.x JNI 实现在部分机型抛 ClassNotFoundException，
   #  目录改由 Directory.systemTemp 反推应用数据根获得）
   webview_flutter: ^4.13.0
+  # SVG 军标（备用：当前节点图标用 PNG，保留给后续矢量方案）
+  flutter_svg: ^2.0.9
 
 dev_dependencies:
   flutter_test:
@@ -30,3 +32,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/test/smoke_orbat.json
+    # 结构图节点兵种军标（Battle Order，见 lib/core/sidc_symbol_assets.dart）
+    - assets/sidc_bo/

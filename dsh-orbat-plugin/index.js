@@ -27,6 +27,9 @@ const outputSchema = {
     summary: { type: 'string' },
     valid: { type: 'boolean' },
     rendered: { type: 'boolean' },
+    outcome: { type: 'string', enum: ['rendered', 'validation_failed', 'error'] },
+    shouldPresent: { type: 'boolean' },
+    outputDirectoryResolved: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     nodeCount: { type: 'integer' },
     depth: { type: 'integer' },
     redCount: { type: 'integer' },
@@ -210,7 +213,7 @@ function summarizeRender(result) {
   if (result.valid === false && result.success) {
     return {
       ...result,
-      summary: `校验发现 ${result.redCount ?? 0} 条红牌问题，已拒绝出图。请修正 JSON 后重试。 / Rendering was refused because validation found ${result.redCount ?? 0} red issue(s). Correct the JSON and retry.`,
+      summary: `校验发现 ${result.redCount ?? 0} 条红牌问题，已拒绝出图。success=true 仅表示工具调用完成；rendered=false 表示未生成图片。请修正 JSON 后重试。 / Rendering was refused because validation found ${result.redCount ?? 0} red issue(s). success=true only means the tool call completed; rendered=false means no image was produced. Correct the JSON and retry.`,
     };
   }
   const detail = result.error ?? 'unknown render error';
@@ -280,7 +283,7 @@ export function apply(ctx) {
 
       disposers.push(ctx.tools.register(makeTool({
         name: 'orbat_render_json',
-        description: 'After validating the complete ORBAT JSON, render it to PNG and SVG. It validates again and refuses any red issue. By default files go to the session workspace subfolder 编制插件产物仓库; an explicit plugin setting overrides that. A successful result returns absolute paths; call the present tool with pngPath. Rendering opens the public spatialillusions.com renderer in a local browser. / 先校验完整编制 JSON，再渲染为 PNG 和 SVG；默认写入当前会话工作区的“编制插件产物仓库”，插件设置里的显式目录优先。成功时返回绝对路径，请调用 present 工具并传入 pngPath 查看。',
+        description: 'After validating the complete ORBAT JSON, render it to PNG and SVG. It validates again and refuses any red issue. By default files go to the session workspace subfolder 编制插件产物仓库; an explicit plugin setting overrides that. A successful result returns absolute paths; call the present tool with pngPath. Rendering opens the public spatialillusions.com renderer in a local browser. success=true means the tool call completed; check rendered and outcome to know whether an image was produced. / 先校验完整编制 JSON，再渲染为 PNG 和 SVG；默认写入当前会话工作区的“编制插件产物仓库”，插件设置里的显式目录优先。成功时返回绝对路径，请调用 present 工具并传入 pngPath 查看。success=true 只表示工具调用完成；是否出图请读 rendered/outcome。',
         parameters: renderParameters,
         allowName: true,
         timeoutMs: 720_000,
@@ -314,7 +317,10 @@ export function apply(ctx) {
         timeoutMs: 720_000,
         async execute(_args, exec) {
           try {
-            return await bridge.selfCheck({ signal: exec.signal });
+            return await bridge.selfCheck({
+            signal: exec.signal,
+            workspaceDirectory: workspaceDirectoryOf(exec),
+          });
           } catch (error) {
             throw asToolError(error, exec.signal);
           }

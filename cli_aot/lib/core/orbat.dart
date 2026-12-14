@@ -4,6 +4,9 @@ import 'sidc_entities.dart';
 import 'sidc_rule.dart';
 import 'sidc_tables.dart';
 
+/// 路径分隔符是 `/`；名称里的 `/` 换成全角，避免路径被拆成多段。
+String escapePathSeg(String name) => name.replaceAll('/', '／');
+
 /// 一个编制节点
 class OrbatNode {
   final String uniqueDesignation; // 显示名（中文）
@@ -350,8 +353,8 @@ class OrbatValidator {
         r'|helicopter|drone|\buav\b|aircraft|fighter|bomber|transport aircraft',
         caseSensitive: false,
       ).hasMatch(node.uniqueDesignation);
-      final isArmyAviation = RegExp(r'航空兵|陆航|陆军航空')
-          .hasMatch(node.uniqueDesignation);
+      final isArmyAviation =
+          RegExp(r'航空兵|陆航|陆军航空').hasMatch(node.uniqueDesignation);
       if (looksAir && !isArmyAviation && symbolSet == '10') {
         issues.add(
           ValidationIssue(
@@ -439,7 +442,8 @@ class OrbatValidator {
       if (n.isEmpty) continue;
       if (seen.contains(n)) {
         issues.add(
-          ValidationIssue('red', '$path/$n', '同一父节点下出现同名子节点「$n」，会画成两个重复单位'),
+          ValidationIssue('red', '$path/${escapePathSeg(n)}',
+              '同一父节点下出现同名子节点「$n」，会画成两个重复单位'),
         );
       } else {
         for (final prev in seen) {
@@ -451,7 +455,7 @@ class OrbatValidator {
             issues.add(
               ValidationIssue(
                 'warn',
-                '$path/$n',
+                '$path/${escapePathSeg(n)}',
                 '「$n」与兄弟「$prev」名称互为前缀，疑似同一单位被识别两次',
               ),
             );
@@ -462,13 +466,12 @@ class OrbatValidator {
       }
     }
 
-    final selfEchelon = node.sidc.length >= 10
-        ? node.sidc.substring(8, 10)
-        : null;
+    final selfEchelon =
+        node.sidc.length >= 10 ? node.sidc.substring(8, 10) : null;
     for (var i = 0; i < node.children.length; i++) {
       _checkNode(
         node.children[i],
-        '$path/${node.children[i].uniqueDesignation}',
+        '$path/${escapePathSeg(node.children[i].uniqueDesignation)}',
         issues,
         depth + 1,
         parentEchelon: selfEchelon,

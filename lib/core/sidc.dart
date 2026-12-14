@@ -83,7 +83,8 @@ class Sidc {
     final t = kTypeModifier[typeMod] ?? typeMod;
     final m = kMobilityModifier[mobilityMod] ?? mobilityMod;
     final s = kSectorModifier[sectorMod] ?? sectorMod;
-    final dim = symbolSet == '01' ? '空中' : (symbolSet == '10' ? '陆地' : symbolSet);
+    final dim =
+        symbolSet == '01' ? '空中' : (symbolSet == '10' ? '陆地' : symbolSet);
     return '$dim | $e | $entityName | 类型:$t | 机动:$m | 扇区:$s';
   }
 }

@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:ui' show FontFeature;
+
+import 'package:flutter/rendering.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -16,10 +20,15 @@ import '../core/auto_fix.dart';
 import '../core/patch_repair.dart';
 import '../core/schema_rules.dart';
 import '../core/orbat.dart';
+import '../core/sidc.dart';
+import '../core/sidc_tables.dart';
+import '../core/sidc_symbol_assets.dart';
 import '../core/version.dart';
 import '../core/logger.dart';
 import '../core/batch_queue.dart';
 import '../core/tree_diff.dart';
+import '../core/tree_edit.dart';
+import '../core/edit_history.dart';
 import '../core/usage_store.dart';
 import '../core/self_check.dart';
 import '../pipeline.dart';
@@ -30,6 +39,11 @@ import '../render/webview_renderer.dart';
 import '../services/plugin_bridge.dart';
 import '../services/settings_store.dart';
 import 'tree_view.dart';
+import 'structure_graph.dart';
+import 'theme/onyx_tokens.dart';
+import 'theme/onyx_preview_page.dart';
+import 'model_status.dart';
+import 'self_check_progress_card.dart';
 
 /// 输入模式：资料为主 / 纯文本
 enum InputMode { material, textOnly }
@@ -40,16 +54,20 @@ class HomePage extends StatefulWidget {
   final bool autoRender;
   final String? initialImagePath;
   final bool autoGenerate;
+  final bool autoPoster;
   final VoidCallback onToggleTheme;
+  final VoidCallback onUiStyleChanged;
 
   const HomePage({
     super.key,
     required this.settings,
     required this.onToggleTheme,
+    required this.onUiStyleChanged,
     this.initialJsonPath,
     this.autoRender = false,
     this.initialImagePath,
     this.autoGenerate = false,
+    this.autoPoster = false,
   });
 
   @override
@@ -80,9 +98,24 @@ class _HomePageState extends State<HomePage> {
   String? _svgPath;
 
   bool _busy = false;
+  bool _selfCheckRunning = false;
 
   /// 窄屏（手机）当前分页：0=资料 1=编制树 2=预览
+  /// 窄屏（手机）当前分页：0=资料 1=编制 2=预览 3=Onyx 概览
   int _mobilePane = 0;
+
+  /// 桌面端三步面板：0 资料输入 / 1 编辑 / 2 出图。
+  int _step = 0;
+  String _structureView = 'graph';
+
+  /// 结构图里手动指定的一级 HQ 单位（null = 无 HQ）。
+  String? _structureHq;
+
+  /// 新增下级后让结构图展开该节点。
+  String? _revealPath;
+  final EditHistory _history = EditHistory();
+  bool _dirty = false;
+  int _treeRevision = 0;
 
   /// 对话框宽度：桌面用固定宽，手机（屏宽不足时）收窄到屏宽-48，
   /// 否则 AlertDialog 内容会报 RIGHT OVERFLOWED BY xx PIXELS
@@ -217,6 +250,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    if (widget.settings.uiStyle == 'onyx') _mobilePane = 3;
     // 安卓端：出图走 WebView 线上渲染（方案 A）。注册到 pipeline 静态 hook，
     // 之后所有 pipeline.render() 调用（含自检冒烟）都会自动分流到这里。
     if (Platform.isAndroid) {
@@ -361,6 +395,10 @@ class _HomePageState extends State<HomePage> {
           await Future<void>.delayed(const Duration(milliseconds: 400));
           if (mounted) await _render();
         }
+        if (widget.autoPoster) {
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+          if (mounted) await _renderPoster();
+        }
       });
     }
     // 未配置 API Key 时的首次引导：双击启动才弹（命令行自动任务不打扰）。
@@ -384,6 +422,14 @@ class _HomePageState extends State<HomePage> {
           () => _runSelfCheck(markFirstRun: true),
         );
       }
+    }
+    // 配置目录不可写时（低完整性/沙箱/受控环境）明确告知实际保存位置，
+    // 否则用户只会看到“设置改了重启又变回去”。
+    if (SettingsStore.usingFallback) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _snack(tf('配置目录不可写，设置将保存到：{path}', {'path': SettingsStore.configPath}));
+      });
     }
   }
 
@@ -507,7 +553,7 @@ class _HomePageState extends State<HomePage> {
                   ctx2,
                   setD,
                   0,
-                  tr('模式一 · 纯软件'),
+                  tr('识图生成（模式一）'),
                   tr('在本软件界面里识图、校验、出图。需要 API Key。'),
                 ),
                 // 安卓端暂不支持模式二（无 CLI）
@@ -516,7 +562,7 @@ class _HomePageState extends State<HomePage> {
                     ctx2,
                     setD,
                     1,
-                    tr('模式二 · 软件 + CLI'),
+                    tr('命令行（模式二）'),
                     tr('软件里配 Key，命令行 orbat-cli 供脚本 / Agent 调用。需要 API Key。'),
                   )
                 else
@@ -524,14 +570,14 @@ class _HomePageState extends State<HomePage> {
                     ctx2,
                     setD,
                     1,
-                    tr('模式二 · 软件 + CLI（安卓暂不支持）'),
+                    tr('命令行（模式二，安卓暂不支持）'),
                     tr('CLI 依赖桌面环境，安卓端二期再评估。请选模式一或模式三。'),
                   ),
                 _modeOption(
                   ctx2,
                   setD,
                   2,
-                  tr('模式三 · Agent 插件（无需 API Key）'),
+                  tr('Agent 交接（模式三）'),
                   tr('用 orbat-cli prompts 导出提示词交给外部 Agent 识图；本软件不配 Key。'),
                 ),
               ],
@@ -736,6 +782,11 @@ class _HomePageState extends State<HomePage> {
         _pngPath = null;
         _svgPath = null;
         widget.settings.lastDir = File(path).parent.path;
+        _history.clear();
+        _dirty = false;
+        _structureHq = null;
+        _treeRevision++;
+        _step = 1;
       });
       await widget.settings.save();
       _appendLog(
@@ -832,6 +883,10 @@ class _HomePageState extends State<HomePage> {
         _report = result.report;
         _jsonText = result.rawJson ?? '';
         _jsonCtrl.text = _jsonText;
+        _history.clear();
+        _dirty = false;
+        _treeRevision++;
+        _step = 1;
       });
       _appendLog(
         '生成完成：${result.tree!.count} 节点，'
@@ -905,6 +960,127 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  /// 「海报风（实验）」：本地 Flutter 渲染，白底 PNG 2×，含标题/图例/页脚。
+  Future<void> _renderPoster() async {
+    if (_busy) return;
+    final tree = parseTreeJson(_jsonText) ?? _tree;
+    if (tree == null) {
+      _snack(tr('还没有可出图的编制数据'));
+      return;
+    }
+    setState(() => _busy = true);
+    OverlayEntry? entry;
+    BuildContext? dialogCtx;
+    try {
+      // 预热军标，避免截图时图片还没解码。
+      for (final String asset in kBattleOrderSymbolAssets.values) {
+        await precacheImage(AssetImage(asset), context);
+      }
+      // 先算出海报自然尺寸，再按视口等比缩小到一个能完整绘制的框里；
+      // 截图时用更高的 pixelRatio 补回分辨率（等价于 2× 自然尺寸）。
+      final Size content = posterContentSize(tree, hqName: _structureHq);
+      const double maxW = 1400;
+      const double maxH = 900;
+      final double s = math.min(
+        1.0,
+        math.min(maxW / content.width, maxH / content.height),
+      );
+      final double boxW = content.width * s;
+      final double boxH = content.height * s;
+      final GlobalKey key = GlobalKey();
+      entry = OverlayEntry(
+        builder: (_) => Positioned(
+          left: 0,
+          top: 0,
+          child: RepaintBoundary(
+            key: key,
+            child: SizedBox(
+              width: boxW,
+              height: boxH,
+              child: FittedBox(
+                fit: BoxFit.contain,
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: content.width,
+                  height: content.height,
+                  child: Material(
+                    color: Colors.white,
+                    child: PosterExportView(root: tree, hqName: _structureHq),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      Overlay.of(context, rootOverlay: true).insert(entry);
+      unawaited(showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (BuildContext c) {
+          dialogCtx = c;
+          return AlertDialog(
+            content: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.4),
+                ),
+                const SizedBox(width: 14),
+                Text(tr('正在渲染海报…')),
+              ],
+            ),
+          );
+        },
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      final RenderRepaintBoundary? boundary =
+          key.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) throw StateError('布局未完成');
+      final Size sz = boundary.size;
+      // 目标 2× 自然尺寸；内容很大时按总像素上限（约 40MP）回退。
+      double ratio = 2.0 / s;
+      ratio =
+          math.min(ratio, math.sqrt(40e6 / math.max(1, sz.width * sz.height)));
+      ratio = ratio.clamp(1.0, 6.0);
+      final ui.Image image = await boundary.toImage(pixelRatio: ratio);
+      final ByteData? data =
+          await image.toByteData(format: ui.ImageByteFormat.png);
+      final String path = '${_defaultOutputBase()}_poster.png';
+      await File(path).writeAsBytes(data!.buffer.asUint8List());
+      image.dispose();
+      if (mounted) {
+        setState(() {
+          _pngPath = path;
+          _dirty = false;
+          _step = 2;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 12),
+            content: Text('海报已保存：$path'),
+            action: SnackBarAction(
+              label: tr('打开文件夹'),
+              onPressed: _openArchiveDir,
+            ),
+          ),
+        );
+      }
+      _appendLog('海报风 PNG：$path'
+          '（${(sz.width * ratio).round()}×${(sz.height * ratio).round()}）');
+    } catch (e) {
+      _snack('海报出图失败：$e');
+    } finally {
+      entry?.remove();
+      final BuildContext? c = dialogCtx;
+      if (c != null && c.mounted) Navigator.of(c).pop();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _render() async {
     if (_busy) return;
     // 文本优先：用户在 JSON 编辑页改过就以改后的为准
@@ -928,6 +1104,7 @@ class _HomePageState extends State<HomePage> {
       _renderElapsed = Duration.zero;
       _renderLog.clear();
       _lastRenderLogPath = null;
+      _step = 2;
       if (MediaQuery.of(context).size.width < 640) _mobilePane = 2;
     });
 
@@ -1009,6 +1186,7 @@ class _HomePageState extends State<HomePage> {
           _svgPath = svgPath;
           _renderProgress = 1.0;
           _renderStageName = '完成';
+          _dirty = false;
         } else {
           _renderStageName = '失败';
         }
@@ -1948,6 +2126,22 @@ class _HomePageState extends State<HomePage> {
   ///
   /// [markFirstRun] 首次启动自动跑时为 true：跑完记一个标记，以后不再自动弹。
   Future<void> _runSelfCheck({bool markFirstRun = false}) async {
+    if (_selfCheckRunning) {
+      _snack(tr('环境自检正在进行中'));
+      return;
+    }
+    _selfCheckRunning = true;
+    final progress = ValueNotifier<SelfCheckProgress>(
+      SelfCheckProgress(completed: 0, total: 10, label: tr('准备')),
+    );
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final dialogFuture = showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => SelfCheckProgressCard(progress: progress),
+    );
+    await WidgetsBinding.instance.endOfFrame;
+
     setState(() => _stage = tr('自检中…'));
     SelfCheckResult result;
     try {
@@ -1960,13 +2154,22 @@ class _HomePageState extends State<HomePage> {
         outputDir: outputDir,
         mode: widget.settings.mode,
         androidSmoke: Platform.isAndroid ? _runBundledSmoke : null,
+        onProgress: (p) => progress.value = p,
       );
     } catch (e) {
       _snack('自检失败：$e');
-      setState(() => _stage = '就绪');
+      if (mounted) navigator.pop();
+      await dialogFuture;
+      progress.dispose();
+      _selfCheckRunning = false;
+      if (mounted) setState(() => _stage = '就绪');
       return;
     }
-    setState(() => _stage = '就绪');
+    if (mounted) navigator.pop();
+    await dialogFuture;
+    progress.dispose();
+    _selfCheckRunning = false;
+    if (mounted) setState(() => _stage = '就绪');
     if (!mounted) return;
 
     _appendLog('自检完成：失败 ${result.failCount} 项，警告 ${result.warnCount} 项');
@@ -2073,15 +2276,16 @@ class _HomePageState extends State<HomePage> {
     final modelCtrl = TextEditingController(text: widget.settings.model);
     int modeVal = widget.settings.mode;
     String levelVal = widget.settings.commandLevels == '2' ? '2' : '3';
+    String styleVal = widget.settings.uiStyle == 'onyx' ? 'onyx' : 'classic';
     String providerVal =
         widget.settings.providerType == 'openai' ? 'openai' : 'deepseek';
     List<ApiModelInfo> modelOptions = const [];
     bool loadingModels = false;
     String? modelError;
     const modeNames = [
-      '模式一 · 纯软件',
-      '模式二 · 软件+CLI(配API)',
-      '模式三 · Agent插件(无需API)',
+      '识图生成（模式一）',
+      '命令行（模式二）',
+      'Agent 交接（模式三）',
     ];
 
     await showDialog<void>(
@@ -2097,6 +2301,7 @@ class _HomePageState extends State<HomePage> {
               maxHeight: MediaQuery.of(context).size.height * 0.72,
             ),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 12),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -2109,7 +2314,8 @@ class _HomePageState extends State<HomePage> {
                         '模式一：GUI 手动使用｜模式二：CLI 交给 Agent，软件配 API｜模式三：Agent 全权，软件不配 API',
                       ),
                       helperMaxLines: 3,
-                      border: OutlineInputBorder(),
+                      border:
+                          _onyxStyle ? InputBorder.none : OutlineInputBorder(),
                     ),
                     items: [
                       for (var i = 0; i < modeNames.length; i++)
@@ -2144,7 +2350,9 @@ class _HomePageState extends State<HomePage> {
                         'DeepSeek 使用官方预设；OpenAI 兼容可填任意 /v1 地址（含 OpenCode Go）。',
                       ),
                       helperMaxLines: 3,
-                      border: const OutlineInputBorder(),
+                      border: _onyxStyle
+                          ? InputBorder.none
+                          : const OutlineInputBorder(),
                     ),
                     items: const [
                       DropdownMenuItem(
@@ -2175,7 +2383,9 @@ class _HomePageState extends State<HomePage> {
                         '默认 3（推荐，排布更紧凑）；2 仅用于特殊宽树，可能反而更宽。会覆盖 JSON 根节点的设置。',
                       ),
                       helperMaxLines: 3,
-                      border: const OutlineInputBorder(),
+                      border: _onyxStyle
+                          ? InputBorder.none
+                          : const OutlineInputBorder(),
                     ),
                     items: const [
                       DropdownMenuItem(
@@ -2193,6 +2403,50 @@ class _HomePageState extends State<HomePage> {
                     },
                   ),
                   const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: styleVal,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: tr('界面风格'),
+                      helperText: tr(
+                        '经典 = 现有界面；Onyx = 纯黑高对比实验风格，保留全部功能',
+                      ),
+                      helperMaxLines: 3,
+                      border: _onyxStyle
+                          ? InputBorder.none
+                          : const OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'classic',
+                        child: Text('经典'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'onyx',
+                        child: Text('Onyx Chapters（实验）'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setDlgState(() => styleVal = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(ctx).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const OnyxPreviewPage(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.visibility_outlined, size: 16),
+                      label: Text(tr('预览 Onyx 风格')),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: keyCtrl,
                     obscureText: true,
@@ -2207,7 +2461,9 @@ class _HomePageState extends State<HomePage> {
                             : '仅存于本机配置文件（DPAPI / 混淆存储）',
                       ),
                       helperMaxLines: 3,
-                      border: const OutlineInputBorder(),
+                      border: _onyxStyle
+                          ? InputBorder.none
+                          : const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -2225,7 +2481,9 @@ class _HomePageState extends State<HomePage> {
                         '填到 /v1 为止；也接受完整 /chat/completions。DeepSeek 留默认即可。',
                       ),
                       helperMaxLines: 3,
-                      border: const OutlineInputBorder(),
+                      border: _onyxStyle
+                          ? InputBorder.none
+                          : const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -2272,7 +2530,9 @@ class _HomePageState extends State<HomePage> {
                               : '需与 API 地址匹配；可手填自定义模型 id',
                         ),
                         helperMaxLines: 3,
-                        border: const OutlineInputBorder(),
+                        border: _onyxStyle
+                            ? InputBorder.none
+                            : const OutlineInputBorder(),
                       ),
                       items: [
                         ...SettingsStore.knownModels.entries.map(
@@ -2382,7 +2642,9 @@ class _HomePageState extends State<HomePage> {
                           helperText:
                               tr('来自 API 的 /models；标注 vision 的模型支持图片输入'),
                           helperMaxLines: 2,
-                          border: const OutlineInputBorder(),
+                          border: _onyxStyle
+                              ? InputBorder.none
+                              : const OutlineInputBorder(),
                         ),
                         items: [
                           for (final m in modelOptions)
@@ -2413,7 +2675,9 @@ class _HomePageState extends State<HomePage> {
                           ? 'deepseek-flash'
                           : '例如 deepseek-v4.1-flash',
                       helperText: modeVal == 2 ? tr('模式三不调用本软件模型；可预先配置') : null,
-                      border: const OutlineInputBorder(),
+                      border: _onyxStyle
+                          ? InputBorder.none
+                          : const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -2424,7 +2688,8 @@ class _HomePageState extends State<HomePage> {
                     isExpanded: true,
                     decoration: InputDecoration(
                       labelText: '界面语言 / Language',
-                      border: OutlineInputBorder(),
+                      border:
+                          _onyxStyle ? InputBorder.none : OutlineInputBorder(),
                     ),
                     items: const [
                       DropdownMenuItem(
@@ -2460,7 +2725,9 @@ class _HomePageState extends State<HomePage> {
                         labelText: tr('渲染脚本 render_orbat.js'),
                         helperText: tr('出图用的线上渲染脚本绝对路径'),
                         helperMaxLines: 2,
-                        border: OutlineInputBorder(),
+                        border: _onyxStyle
+                            ? InputBorder.none
+                            : OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -2556,8 +2823,23 @@ class _HomePageState extends State<HomePage> {
                     : model;
                 widget.settings.mode = modeVal;
                 widget.settings.commandLevels = levelVal;
+                final previousStyle = widget.settings.uiStyle;
+                widget.settings.uiStyle = styleVal;
+                if (styleVal == 'onyx' && previousStyle != 'onyx') {
+                  _mobilePane = 3;
+                } else if (styleVal != 'onyx' && previousStyle == 'onyx') {
+                  _mobilePane = 0;
+                }
                 await widget.settings.save();
                 if (ctx.mounted) Navigator.pop(ctx);
+                if (previousStyle != styleVal) {
+                  Future<void>.delayed(
+                    const Duration(milliseconds: 500),
+                    () {
+                      if (mounted) widget.onUiStyleChanged();
+                    },
+                  );
+                }
                 _appendLog('设置已保存');
               },
               child: Text(tr('保存')),
@@ -2572,6 +2854,313 @@ class _HomePageState extends State<HomePage> {
   }
 
   // ---------------------------------------------------------------- UI
+
+  bool get _onyxStyle => widget.settings.uiStyle == 'onyx';
+
+  Widget _onyxRail(int parts, double progress) {
+    final onyx = context.onyx;
+    final int reached = (progress.clamp(0.0, 1.0) * parts).ceil();
+    return Row(
+      children: <Widget>[
+        for (var i = 0; i < parts; i++) ...<Widget>[
+          if (i > 0) const SizedBox(width: OnyxSizes.railGap),
+          Expanded(
+            child: Container(
+              height: OnyxSizes.railHeight,
+              decoration: BoxDecoration(
+                color: i < reached ? onyx.ink : onyx.lift,
+                borderRadius: BorderRadius.circular(OnyxSizes.railHeight),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _onyxKey({
+    required IconData icon,
+    required String label,
+    VoidCallback? onTap,
+  }) {
+    final onyx = context.onyx;
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(OnyxRadii.key),
+        child: Column(
+          children: <Widget>[
+            Container(
+              width: OnyxSizes.squareKey,
+              height: OnyxSizes.squareKey,
+              decoration: BoxDecoration(
+                color: onyx.key,
+                borderRadius: BorderRadius.circular(OnyxRadii.key),
+              ),
+              child: Icon(icon, size: 17, color: onyx.ink),
+            ),
+            const SizedBox(height: OnyxSpace.x6),
+            Text(
+              label,
+              style: onyxText(
+                size: 10.5,
+                weight: FontWeight.w600,
+                color: onyx.ink3,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Onyx 移动端概览页：真实数据 + 现有动作，不改动任何业务流程。
+  Widget _buildOnyxOverview() {
+    final tree = _tree;
+    final report = _report;
+    final int nodes = tree?.count ?? 0;
+    final int red = report?.redCount ?? 0;
+    final int warn = report?.warnCount ?? 0;
+    final double progress = _rendering
+        ? _renderProgress.clamp(0.0, 1.0)
+        : (report == null ? 0.0 : (report.ok ? 1.0 : 0.5));
+    final String stage = _rendering ? _renderStageName : _stage;
+    final onyx = context.onyx;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        OnyxSpace.textMargin,
+        OnyxSpace.x8,
+        OnyxSpace.textMargin,
+        OnyxSpace.x24,
+      ),
+      children: <Widget>[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    tr('概览'),
+                    style: onyxText(
+                      size: 32,
+                      weight: FontWeight.w800,
+                      color: onyx.ink,
+                      height: 1.15,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            InkWell(
+              onTap: _openSettings,
+              borderRadius: BorderRadius.circular(OnyxRadii.full),
+              child: Container(
+                width: OnyxSizes.discSmall,
+                height: OnyxSizes.discSmall,
+                decoration: BoxDecoration(
+                  color: onyx.key,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.settings_outlined,
+                  size: 17,
+                  color: onyx.ink,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: OnyxSpace.x20),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: <Widget>[
+            Text(
+              '$nodes',
+              style: onyxText(
+                size: 64,
+                weight: FontWeight.w800,
+                color: onyx.ink,
+                height: 1.0,
+              ),
+            ),
+            const SizedBox(width: OnyxSpace.x6),
+            Text(
+              tr('节点'),
+              style: onyxText(
+                size: 24,
+                weight: FontWeight.w800,
+                color: onyx.ink2,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              '${tr('红牌')} $red',
+              style: onyxText(
+                size: 13,
+                weight: FontWeight.w600,
+                color: red > 0 ? onyx.validationRed : onyx.ink3,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: OnyxSpace.x16),
+        _onyxRail(5, progress),
+        const SizedBox(height: OnyxSpace.x8),
+        Row(
+          children: <Widget>[
+            Text(
+              _rendering ? '${(progress * 100).round()}%' : stage,
+              style: onyxText(
+                size: 11.5,
+                weight: FontWeight.w600,
+                color: onyx.ink3,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              '${tr('警告')} $warn',
+              style: onyxText(
+                size: 11.5,
+                weight: FontWeight.w600,
+                color: warn > 0 ? onyx.validationAmber : onyx.ink3,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: OnyxSpace.x24),
+        Row(
+          children: <Widget>[
+            _onyxKey(
+              icon: Icons.image_outlined,
+              label: tr('选择图片'),
+              onTap: _busy ? null : _pickImage,
+            ),
+            const SizedBox(width: OnyxSpace.x8),
+            _onyxKey(
+              icon: Icons.auto_awesome_outlined,
+              label: tr('生成'),
+              onTap: _busy ? null : _generate,
+            ),
+            const SizedBox(width: OnyxSpace.x8),
+            _onyxKey(
+              icon: Icons.photo_outlined,
+              label: tr('出图'),
+              onTap: _busy ? null : _render,
+            ),
+            const SizedBox(width: OnyxSpace.x8),
+            _onyxKey(
+              icon: Icons.folder_open_outlined,
+              label: tr('打开 JSON'),
+              onTap: _busy ? null : _openJson,
+            ),
+          ],
+        ),
+        const SizedBox(height: OnyxSpace.x24),
+        if (report == null)
+          Container(
+            padding: const EdgeInsets.all(OnyxSpace.x16),
+            decoration: BoxDecoration(
+              color: onyx.sheet,
+              borderRadius: BorderRadius.circular(OnyxRadii.tile),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  tr('还没有编制数据'),
+                  style: onyxText(
+                    size: 16,
+                    weight: FontWeight.w700,
+                    color: onyx.ink,
+                  ),
+                ),
+                const SizedBox(height: OnyxSpace.x6),
+                Text(
+                  tr('选择编制图或打开已有 JSON 开始。'),
+                  style: onyxText(
+                    size: 12,
+                    weight: FontWeight.w500,
+                    color: onyx.ink3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (report != null)
+          Container(
+            padding: const EdgeInsets.all(OnyxSpace.x14),
+            decoration: BoxDecoration(
+              color: onyx.sheet,
+              borderRadius: BorderRadius.circular(OnyxRadii.tile),
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  report.ok ? Icons.check_circle : Icons.error_outline,
+                  size: 18,
+                  color: report.ok ? onyx.validationGreen : onyx.validationRed,
+                ),
+                const SizedBox(width: OnyxSpace.x10),
+                Expanded(
+                  child: Text(
+                    report.ok
+                        ? '${tr('校验通过')} · $nodes ${tr('节点')}'
+                        : '${tr('红牌')} $red · ${tr('警告')} $warn',
+                    style: onyxText(
+                      size: 13,
+                      weight: FontWeight.w600,
+                      color: onyx.ink2,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _mobilePane = 1),
+                  child: Text(tr('查看')),
+                ),
+              ],
+            ),
+          ),
+        if (_pngPath != null || _svgPath != null) ...<Widget>[
+          const SizedBox(height: OnyxSpace.x12),
+          Container(
+            padding: const EdgeInsets.all(OnyxSpace.x14),
+            decoration: BoxDecoration(
+              color: onyx.sheet,
+              borderRadius: BorderRadius.circular(OnyxRadii.tile),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  tr('最近出图'),
+                  style: onyxText(
+                    size: 10.5,
+                    weight: FontWeight.w700,
+                    color: onyx.ink3,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+                const SizedBox(height: OnyxSpace.x6),
+                SelectableText(
+                  _pngPath ?? _svgPath!,
+                  style: onyxText(
+                    size: 11.5,
+                    weight: FontWeight.w500,
+                    color: onyx.ink2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: OnyxSpace.x24),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2602,35 +3191,6 @@ class _HomePageState extends State<HomePage> {
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
-                  child: SegmentedButton<int>(
-                    segments: [
-                      ButtonSegment(
-                        value: 0,
-                        icon: Icon(Icons.edit_note_outlined, size: 16),
-                        label: Text(tr('资料')),
-                      ),
-                      ButtonSegment(
-                        value: 1,
-                        icon: Icon(Icons.account_tree_outlined, size: 16),
-                        label: Text(tr('编制树')),
-                      ),
-                      ButtonSegment(
-                        value: 2,
-                        icon: Icon(Icons.image_outlined, size: 16),
-                        label: Text(tr('预览')),
-                      ),
-                    ],
-                    selected: {_mobilePane},
-                    onSelectionChanged: (s) =>
-                        setState(() => _mobilePane = s.first),
-                    showSelectedIcon: false,
-                    style: const ButtonStyle(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                ),
                 Expanded(
                   child: IndexedStack(
                     index: _mobilePane,
@@ -2638,19 +3198,37 @@ class _HomePageState extends State<HomePage> {
                       _buildInputPane(theme),
                       _buildTreePane(theme),
                       _buildPreviewPane(theme),
+                      if (_onyxStyle) _buildOnyxOverview(),
                     ],
                   ),
                 ),
+                _buildPorcelainTabBar(theme),
               ],
             )
-          : Row(
+          : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(width: 320, child: _buildInputPane(theme)),
-                const VerticalDivider(width: 1),
-                Expanded(flex: 5, child: _buildTreePane(theme)),
-                const VerticalDivider(width: 1),
-                Expanded(flex: 4, child: _buildPreviewPane(theme)),
+                _buildStepBar(theme),
+                Expanded(
+                  child: IndexedStack(
+                    index: _step,
+                    children: [
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1040),
+                          child: _buildInputPane(theme),
+                        ),
+                      ),
+                      _buildTreePane(theme),
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1500),
+                          child: _buildPreviewPane(theme),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
       bottomNavigationBar: _buildStatusBar(theme),
@@ -2670,68 +3248,110 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 桌面端 AppBar 动作（原有布局，保持不变）
+  /// 桌面端 AppBar 动作：主操作 + 自检/设置 + 「⋯」菜单（Porcelain 减法）
   List<Widget> _buildDesktopActions() => [
-        TextButton.icon(
+        OutlinedButton.icon(
           onPressed: _busy ? null : _pickImage,
           icon: const Icon(Icons.image_outlined, size: 18),
           label: Text(tr('选择图片')),
         ),
         const SizedBox(width: 6),
-        FilledButton.icon(
-          onPressed: _busy ? null : _generate,
-          icon: const Icon(Icons.auto_awesome, size: 18),
-          label: Text(tr('生成编制')),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _openJson,
+          icon: const Icon(Icons.file_open_outlined, size: 18),
+          label: Text(tr('打开编制 JSON')),
         ),
         const SizedBox(width: 6),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _render,
-          icon: const Icon(Icons.photo_outlined, size: 18),
-          label: Text(tr('出图')),
+        _tree == null
+            ? FilledButton.icon(
+                onPressed: _busy ? null : _generate,
+                icon: const Icon(Icons.auto_awesome, size: 18),
+                label: Text(tr('生成编制')),
+              )
+            : OutlinedButton.icon(
+                onPressed: _busy ? null : _generate,
+                icon: const Icon(Icons.auto_awesome, size: 18),
+                label: Text(tr('重新生成')),
+              ),
+        const SizedBox(width: 6),
+        _tree == null
+            ? OutlinedButton.icon(
+                onPressed: null,
+                icon: const Icon(Icons.photo_outlined, size: 18),
+                label: Text(tr('出图')),
+              )
+            : FilledButton.icon(
+                onPressed: _busy ? null : _render,
+                icon: const Icon(Icons.photo_outlined, size: 18),
+                label: Text(tr('出图')),
+              ),
+        const SizedBox(width: 6),
+        Tooltip(
+          message: tr('海报风 PNG（实验）：本地渲染，白底，含标题/图例/页脚'),
+          child: OutlinedButton.icon(
+            onPressed: _busy ? null : _renderPoster,
+            icon: const Icon(Icons.image_outlined, size: 18),
+            label: Text(tr('海报 · 实验')),
+          ),
         ),
         const SizedBox(width: 10),
-        IconButton(
-          tooltip: tr('打开已有编制 JSON'),
-          onPressed: _busy ? null : _openJson,
-          icon: const Icon(Icons.folder_open_outlined),
-        ),
-        IconButton(
-          tooltip: tr('API 用量（调用次数 / token 消耗）'),
-          onPressed: _showUsage,
-          icon: const Icon(Icons.data_usage_outlined),
-        ),
-        IconButton(
-          tooltip: tr('查看 API 对话（观察/思考过程、JSON、自检、Prompt）'),
-          onPressed: _showConversation,
-          icon: const Icon(Icons.chat_bubble_outline),
-        ),
-        IconButton(
-          tooltip: tr('内置教程（纯文字，随界面语言切换）'),
-          onPressed: () => showTutorialDialog(context),
-          icon: const Icon(Icons.menu_book_outlined),
-        ),
         IconButton(
           tooltip: tr('环境自检（检查依赖与工具是否齐全）'),
           onPressed: _busy ? null : _runSelfCheck,
           icon: const Icon(Icons.health_and_safety_outlined),
         ),
         IconButton(
-          tooltip: tr('切换主题'),
-          onPressed: widget.onToggleTheme,
-          icon: const Icon(Icons.brightness_6_outlined),
-        ),
-        IconButton(
-          tooltip: tr('重置（清空当前内容，回到初始状态）'),
-          onPressed: _busy ? null : _resetApp,
-          icon: const Icon(Icons.refresh),
-        ),
-        IconButton(
           tooltip: tr('设置'),
           onPressed: _openSettings,
           icon: const Icon(Icons.settings_outlined),
         ),
+        PopupMenuButton<String>(
+          tooltip: tr('更多功能'),
+          onSelected: (v) {
+            switch (v) {
+              case 'json':
+                _openJson();
+                break;
+              case 'usage':
+                _showUsage();
+                break;
+              case 'conv':
+                _showConversation();
+                break;
+              case 'tutorial':
+                showTutorialDialog(context);
+                break;
+              case 'reset':
+                _resetApp();
+                break;
+              case 'theme':
+                widget.onToggleTheme();
+                break;
+            }
+          },
+          itemBuilder: (_) => [
+            _menuItem('json', Icons.folder_open_outlined, tr('打开编制 JSON')),
+            _menuItem('usage', Icons.data_usage_outlined, tr('API 用量')),
+            _menuItem('conv', Icons.chat_bubble_outline, tr('API 对话')),
+            _menuItem('tutorial', Icons.menu_book_outlined, tr('教程')),
+            _menuItem('theme', Icons.brightness_6_outlined, tr('切换外观（黑/白）')),
+            _menuItem('reset', Icons.refresh, tr('重置')),
+          ],
+        ),
         const SizedBox(width: 8),
       ];
+
+  PopupMenuItem<String> _menuItem(String value, IconData icon, String label) {
+    return PopupMenuItem<String>(
+      value: value,
+      child: ListTile(
+        leading: Icon(icon, size: 20),
+        title: Text(label, style: const TextStyle(fontSize: 14)),
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+      ),
+    );
+  }
 
   /// 窄屏（手机）AppBar 动作：核心操作保留，其余收进「更多」菜单
   List<Widget> _buildMobileActions(ThemeData theme) => [
@@ -2741,7 +3361,7 @@ class _HomePageState extends State<HomePage> {
           label: Text(tr('生成')),
         ),
         OutlinedButton.icon(
-          onPressed: _busy ? null : _render,
+          onPressed: (_busy || _tree == null) ? null : _render,
           icon: const Icon(Icons.photo_outlined, size: 16),
           label: Text(tr('出图')),
         ),
@@ -2772,6 +3392,12 @@ class _HomePageState extends State<HomePage> {
                 break;
               case 'check':
                 _runSelfCheck();
+                break;
+              case 'theme':
+                widget.onToggleTheme();
+                break;
+              case 'settings':
+                _openSettings();
                 break;
               case 'reset':
                 _resetApp();
@@ -2853,6 +3479,24 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             PopupMenuItem(
+              value: 'theme',
+              child: ListTile(
+                leading: Icon(Icons.brightness_6_outlined, size: 20),
+                title: Text(tr('切换外观（黑/白）'), style: TextStyle(fontSize: 14)),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+              ),
+            ),
+            PopupMenuItem(
+              value: 'settings',
+              child: ListTile(
+                leading: Icon(Icons.settings_outlined, size: 20),
+                title: Text(tr('设置'), style: TextStyle(fontSize: 14)),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+              ),
+            ),
+            PopupMenuItem(
               value: 'reset',
               child: ListTile(
                 leading: Icon(Icons.refresh, size: 20),
@@ -2863,22 +3507,76 @@ class _HomePageState extends State<HomePage> {
             ),
           ],
         ),
-        IconButton(
-          tooltip: tr('切换主题'),
-          onPressed: widget.onToggleTheme,
-          icon: const Icon(Icons.brightness_6_outlined),
-        ),
-        IconButton(
-          tooltip: tr('设置'),
-          onPressed: _openSettings,
-          icon: const Icon(Icons.settings_outlined),
-        ),
         const SizedBox(width: 4),
       ];
 
+  /// Porcelain Deck floating tab capsule (mobile).
+  Widget _buildPorcelainTabBar(ThemeData theme) {
+    final c = context.onyx;
+    final items = <(int, IconData, String)>[
+      (0, Icons.edit_note_outlined, tr('资料')),
+      (1, Icons.account_tree_outlined, tr('编制')),
+      (2, Icons.image_outlined, tr('预览')),
+      if (_onyxStyle) (3, Icons.dashboard_outlined, tr('概览')),
+    ];
+    return Container(
+      margin: const EdgeInsets.fromLTRB(20, 6, 20, 12),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: c.sheet,
+        borderRadius: BorderRadius.circular(OnyxRadii.full),
+        border: Border.all(color: c.hairline, width: 0.5),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Row(
+        children: items.map((it) {
+          final bool selected = _mobilePane == it.$1;
+          return Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(OnyxRadii.full),
+              onTap: () => setState(() => _mobilePane = it.$1),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                height: 50,
+                decoration: BoxDecoration(
+                  color: selected ? c.key : Colors.transparent,
+                  borderRadius: BorderRadius.circular(OnyxRadii.full),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Icon(it.$2, size: 18, color: selected ? c.ink : c.ink3),
+                    const SizedBox(height: 2),
+                    Text(
+                      it.$3,
+                      style: onyxText(
+                        size: 11.5,
+                        weight: FontWeight.w700,
+                        color: selected ? c.ink : c.ink3,
+                        height: 1.0,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
   Widget _buildInputPane(ThemeData theme) {
     return Padding(
-      padding: EdgeInsets.all(14),
+      padding: _onyxStyle
+          ? const EdgeInsets.fromLTRB(20, 16, 20, 24)
+          : const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -3019,7 +3717,8 @@ class _HomePageState extends State<HomePage> {
                         '……\n\n'
                         '每行一个单位，用缩进表示层级即可。',
                       ),
-                border: const OutlineInputBorder(),
+                border:
+                    _onyxStyle ? InputBorder.none : const OutlineInputBorder(),
                 contentPadding: const EdgeInsets.all(10),
               ),
               style: const TextStyle(fontSize: 13),
@@ -3078,6 +3777,180 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// 「资料摘要」：只读展示本次生成用的资料图片与补充说明。
+  Future<void> _showMaterialSummary() async {
+    final String note = _textCtrl.text.trim();
+    final Size screen = MediaQuery.of(context).size;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext c) {
+        final c2 = c.onyx;
+        return AlertDialog(
+          title: Row(
+            children: <Widget>[
+              const Icon(Icons.receipt_long_outlined, size: 18),
+              const SizedBox(width: 8),
+              Text(tr('资料摘要')),
+            ],
+          ),
+          content: SizedBox(
+            width: math.min(620, screen.width * 0.8),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    _inputMode == InputMode.material ? tr('资料图片') : tr('纯文本模式'),
+                    style: onyxText(
+                        size: 11.5, weight: FontWeight.w600, color: c2.ink2),
+                  ),
+                  const SizedBox(height: 6),
+                  if (_image != null)
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 240),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.file(_image!, fit: BoxFit.contain),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _image!.path,
+                          style: onyxText(size: 10, color: c2.ink3),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    )
+                  else
+                    Text(
+                      tr('（未选择资料图片）'),
+                      style: onyxText(size: 11.5, color: c2.ink3),
+                    ),
+                  const SizedBox(height: 14),
+                  Text(
+                    tr('补充说明'),
+                    style: onyxText(
+                        size: 11.5, weight: FontWeight.w600, color: c2.ink2),
+                  ),
+                  const SizedBox(height: 6),
+                  SelectableText(
+                    note.isEmpty ? tr('（空）') : note,
+                    style: onyxText(size: 12.5, color: c2.ink),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(c).pop(),
+              child: Text(tr('关闭')),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// 桌面端三步递进条：资料输入 → 编辑 → 出图。
+  Widget _buildStepBar(ThemeData theme) {
+    final c = context.onyx;
+
+    Widget step(int i, String label, IconData icon) {
+      final bool active = _step == i;
+      final bool done = _step > i;
+      return InkWell(
+        borderRadius: BorderRadius.circular(OnyxRadii.full),
+        onTap: () => setState(() => _step = i),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: 20,
+                height: 20,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: active
+                      ? c.accent
+                      : (done ? c.accent.withValues(alpha: 0.18) : c.key),
+                ),
+                child: done
+                    ? Icon(Icons.check, size: 13, color: c.accent)
+                    : Text(
+                        '${i + 1}',
+                        style: onyxText(
+                          size: 11,
+                          weight: FontWeight.w700,
+                          color: active ? Colors.white : c.ink3,
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 7),
+              Icon(icon, size: 15, color: active ? c.ink : c.ink3),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: onyxText(
+                  size: 12.5,
+                  weight: active ? FontWeight.w700 : FontWeight.w500,
+                  color: active ? c.ink : c.ink3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget arrow() => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Icon(
+            Icons.chevron_right,
+            size: 16,
+            color: c.ink3.withValues(alpha: 0.5),
+          ),
+        );
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 7, 14, 7),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: c.hairline, width: 0.6),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          step(0, tr('资料输入'), Icons.upload_file_outlined),
+          arrow(),
+          step(1, tr('编辑'), Icons.account_tree_outlined),
+          arrow(),
+          step(2, tr('出图'), Icons.image_outlined),
+          const Spacer(),
+          if (_step > 0)
+            OutlinedButton.icon(
+              onPressed: () => setState(() => _step -= 1),
+              icon: const Icon(Icons.arrow_back, size: 16),
+              label: Text(tr('上一步')),
+            ),
+          if (_step < 2)
+            FilledButton.tonalIcon(
+              onPressed: () => setState(() => _step += 1),
+              icon: const Icon(Icons.arrow_forward, size: 16),
+              label: Text(tr('下一步')),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildTreePane(ThemeData theme) {
     return DefaultTabController(
       length: 3,
@@ -3087,7 +3960,11 @@ class _HomePageState extends State<HomePage> {
           Container(
             padding: const EdgeInsets.fromLTRB(6, 0, 10, 0),
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: theme.dividerColor)),
+              border: Border(
+                bottom: BorderSide(
+                  color: _onyxStyle ? Colors.transparent : theme.dividerColor,
+                ),
+              ),
             ),
             // 手机窄屏：固定 240 宽 TabBar + 两个文字按钮会右溢 13px →
             // TabBar 收缩 + 按钮收图标
@@ -3096,10 +3973,10 @@ class _HomePageState extends State<HomePage> {
                 final narrowBar = c.maxWidth < 640;
                 return Row(
                   children: [
-                    Flexible(
+                    Expanded(
                       child: TabBar(
                         isScrollable: narrowBar,
-                        labelStyle: TextStyle(fontSize: 13),
+                        labelStyle: TextStyle(fontSize: narrowBar ? 12.5 : 13),
                         labelPadding: narrowBar
                             ? const EdgeInsets.symmetric(horizontal: 10)
                             : EdgeInsets.zero,
@@ -3111,8 +3988,29 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    if (_report != null) _reportChip(theme, _report!),
-                    const Spacer(),
+                    if (narrowBar)
+                      IconButton(
+                        tooltip: tr('资料摘要：查看本次生成用的图片与补充说明'),
+                        onPressed: _showMaterialSummary,
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                      )
+                    else
+                      Tooltip(
+                        message: tr('资料摘要：查看本次生成用的图片与补充说明'),
+                        child: OutlinedButton.icon(
+                          onPressed: _showMaterialSummary,
+                          icon:
+                              const Icon(Icons.receipt_long_outlined, size: 15),
+                          label: Text(tr('资料摘要')),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            textStyle: const TextStyle(fontSize: 11.5),
+                          ),
+                        ),
+                      ),
+                    if (!narrowBar && _report != null)
+                      _reportChip(theme, _report!),
                     IconButton(
                       tooltip: tr('校验当前 JSON'),
                       onPressed: _jsonText.isEmpty ? null : _validateEditedJson,
@@ -3526,25 +4424,354 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildStructureTab(ThemeData theme) {
-    if (_tree != null) {
-      return TreeView(
-        root: _tree!,
-        report: _report,
-        focusPath: _focusPath,
-        onEditNode: _editNode,
-      );
-    }
-    // 手改 JSON 后没有树对象时，尝试从文本解析出一棵临时树
-    final parsed = parseTreeJson(_jsonText);
-    if (parsed == null) {
+    final tree = _tree ?? parseTreeJson(_jsonText);
+    if (tree == null) {
       return _emptyHint(theme, tr('JSON 无法解析为编制树\n请切到「JSON 编辑」检查语法'));
     }
-    return TreeView(
-      root: parsed,
-      report: OrbatValidator.validate(parsed),
-      focusPath: _focusPath,
-      onEditNode: _editNode,
+    final report = _tree != null ? _report : OrbatValidator.validate(tree);
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          child: Row(
+            children: <Widget>[
+              _buildStructureViewToggle(),
+              const SizedBox(width: 10),
+              _buildHqPicker(tree),
+              const Spacer(),
+              IconButton(
+                tooltip: tr('撤销'),
+                visualDensity: VisualDensity.compact,
+                onPressed: _history.canUndo ? _undo : null,
+                icon: const Icon(Icons.undo, size: 18),
+              ),
+              IconButton(
+                tooltip: tr('重做'),
+                visualDensity: VisualDensity.compact,
+                onPressed: _history.canRedo ? _redo : null,
+                icon: const Icon(Icons.redo, size: 18),
+              ),
+              if (_dirty) ...<Widget>[
+                const SizedBox(width: 2),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: context.onyx.accent.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(OnyxRadii.full),
+                  ),
+                  child: Text(
+                    tr('未出图'),
+                    style: onyxText(
+                      size: 10,
+                      color: context.onyx.accent,
+                      weight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 6),
+              Text(
+                '${tree.count} ${tr('节点')}',
+                style: onyxText(size: 11, color: context.onyx.ink3),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+          child: Text(
+            tr('点「▸ N 下属」展开下级 · 按住卡片拖动（或点握把）改层级/顺序'),
+            style: onyxText(size: 10, color: context.onyx.ink3),
+          ),
+        ),
+        Expanded(
+          child: _structureView == 'graph'
+              ? StructureGraphView(
+                  root: tree,
+                  report: report,
+                  selectedPath: _focusPath,
+                  revision: _treeRevision,
+                  onSelect: (node, path) {
+                    setState(() => _focusPath = path);
+                  },
+                  onMove: _handleMove,
+                  onMoveDialog: _showMoveDialog,
+                  onEdit: _editNode,
+                  onContextMenu: _showNodeMenu,
+                  revealPath: _revealPath,
+                  hqName: _structureHq,
+                  canEdit: _tree != null && !_busy,
+                )
+              : TreeView(
+                  root: tree,
+                  report: report,
+                  focusPath: _focusPath,
+                  onEditNode: _editNode,
+                  onContextMenu: _showNodeMenu,
+                  onMoveRequest: (n, p) => _showMoveDialog(n),
+                ),
+        ),
+      ],
     );
+  }
+
+  Widget _buildStructureViewToggle() {
+    final c = context.onyx;
+    Widget seg(String id, IconData icon, String label) {
+      final bool selected = _structureView == id;
+      return InkWell(
+        borderRadius: BorderRadius.circular(OnyxRadii.full),
+        onTap: () => setState(() => _structureView = id),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? c.key : Colors.transparent,
+            borderRadius: BorderRadius.circular(OnyxRadii.full),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 14, color: selected ? c.ink : c.ink3),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: onyxText(
+                  size: 12,
+                  weight: FontWeight.w700,
+                  color: selected ? c.ink : c.ink3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: c.sheet,
+        borderRadius: BorderRadius.circular(OnyxRadii.full),
+        border: Border.all(color: c.hairline, width: 0.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          seg('graph', Icons.account_tree_outlined, tr('图')),
+          seg('list', Icons.view_list_outlined, tr('列表')),
+        ],
+      ),
+    );
+  }
+
+  /// 选择一级 HQ 单位（默认无）。只影响结构图排版，不改 JSON。
+  Widget _buildHqPicker(OrbatNode tree) {
+    final c = context.onyx;
+    final List<String> names = tree.children
+        .map((e) => e.uniqueDesignation.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final String value = (_structureHq != null && names.contains(_structureHq))
+        ? _structureHq!
+        : '__none__';
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(tr('HQ'), style: onyxText(size: 10, color: c.ink3)),
+        const SizedBox(width: 4),
+        SizedBox(
+          width: 170,
+          height: 28,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: c.sheet,
+              borderRadius: BorderRadius.circular(OnyxRadii.full),
+              border: Border.all(color: c.hairline, width: 0.5),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: value,
+                isExpanded: true,
+                isDense: true,
+                borderRadius: BorderRadius.circular(10),
+                icon: Icon(Icons.expand_more, size: 15, color: c.ink3),
+                style: onyxText(size: 11, color: c.ink),
+                items: <DropdownMenuItem<String>>[
+                  DropdownMenuItem<String>(
+                    value: '__none__',
+                    child: Text(tr('无')),
+                  ),
+                  for (final String n in names)
+                    DropdownMenuItem<String>(
+                      value: n,
+                      child: Text(n, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (String? v) => setState(() {
+                  _structureHq = (v == null || v == '__none__') ? null : v;
+                }),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// P2：图/列表拖拽的落点处理。先应用 → 校验 → 红牌增加则回滚。
+  void _handleMove(OrbatNode node, OrbatNode target, DropMode mode) {
+    final tree = _tree;
+    if (tree == null) {
+      _snack(tr('先载入或生成编制树，再拖动编辑'));
+      return;
+    }
+    final ValidationReport before = OrbatValidator.validate(tree);
+    late final TreeMove move;
+    try {
+      move = planMove(root: tree, node: node, target: target, mode: mode);
+    } catch (e) {
+      _snack(tr('不能这样移动：') + '$e');
+      return;
+    }
+    move.apply();
+    final ValidationReport after = OrbatValidator.validate(tree);
+    if (after.redCount > before.redCount) {
+      move.revert();
+      final List<ValidationIssue> reds =
+          after.issues.where((i) => i.level == 'red').toList();
+      final String reason =
+          reds.isNotEmpty ? reds.first.message : tr('结构校验未通过');
+      _snack(tr('不能这样移动：') + reason);
+      return;
+    }
+    _history.push(move);
+    _applyTreeState(tree, after, focusPath: pathOf(tree, node));
+    _snack(tf('已移动「{n}」', {'n': node.uniqueDesignation}));
+  }
+
+  /// 拖拽的可靠兜底：握把按钮 → 选目标 → 选方式 → 与拖拽同一套校验/撤销。
+  Future<void> _showMoveDialog(OrbatNode source) async {
+    final tree = _tree;
+    if (tree == null) return;
+    final rows = <({OrbatNode node, int depth})>[];
+    void walk(OrbatNode n, int depth) {
+      if (!identical(n, source) && !isDescendant(source, n)) {
+        rows.add((node: n, depth: depth));
+      }
+      for (final c in n.children) {
+        walk(c, depth + 1);
+      }
+    }
+
+    walk(tree, 0);
+    if (rows.isEmpty) return;
+    final target = await showDialog<OrbatNode>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('移动到…')),
+        content: SizedBox(
+          width: _dialogW(560),
+          height: 420,
+          child: ListView.builder(
+            itemCount: rows.length,
+            itemBuilder: (c, i) {
+              final r = rows[i];
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.only(left: 8.0 + r.depth * 14),
+                title: Text(
+                  r.node.uniqueDesignation,
+                  style: onyxText(size: 13, color: context.onyx.ink),
+                ),
+                subtitle: r.node.children.isEmpty
+                    ? null
+                    : Text(
+                        ' ',
+                        style: onyxText(size: 10, color: context.onyx.ink3),
+                      ),
+                onTap: () => Navigator.of(ctx).pop(r.node),
+              );
+            },
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(tr('取消')),
+          ),
+        ],
+      ),
+    );
+    if (target == null || !mounted) return;
+    final DropMode? mode = await showDialog<DropMode>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(tf('把「{n}」放到「{t}」', {
+          'n': source.uniqueDesignation,
+          't': target.uniqueDesignation,
+        })),
+        children: <Widget>[
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(DropMode.child),
+            child: Text(tr('成为其下级')),
+          ),
+          if (!identical(target, tree))
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(DropMode.before),
+              child: Text(tr('插到它前面')),
+            ),
+          if (!identical(target, tree))
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(DropMode.after),
+              child: Text(tr('插到它后面')),
+            ),
+        ],
+      ),
+    );
+    if (mode != null && mounted) _handleMove(source, target, mode);
+  }
+
+  void _undo() {
+    final TreeEdit? move = _history.undo();
+    if (move == null) return;
+    if (_tree == null || !identical(move.root, _tree)) {
+      _history.clear();
+      return;
+    }
+    _applyTreeState(
+      _tree!,
+      OrbatValidator.validate(_tree!),
+    );
+  }
+
+  void _redo() {
+    final TreeEdit? move = _history.redo();
+    if (move == null) return;
+    if (_tree == null || !identical(move.root, _tree)) {
+      _history.clear();
+      return;
+    }
+    _applyTreeState(
+      _tree!,
+      OrbatValidator.validate(_tree!),
+    );
+  }
+
+  void _applyTreeState(
+    OrbatNode tree,
+    ValidationReport report, {
+    String? focusPath,
+  }) {
+    final String levels = tree.commandLevels.trim() == '2' ? '2' : '3';
+    setState(() {
+      _report = report;
+      _jsonText = normalizeTreeJson(tree, commandLevels: levels);
+      _dirty = true;
+      _treeRevision++;
+      if (focusPath != null) _focusPath = focusPath;
+    });
   }
 
   /// 从 JSON 面板挑一个单位来编辑
@@ -3558,7 +4785,7 @@ class _HomePageState extends State<HomePage> {
     void walk(OrbatNode n, String path, int depth) {
       rows.add((node: n, path: path, depth: depth));
       for (final c in n.children) {
-        walk(c, '$path/${c.uniqueDesignation}', depth + 1);
+        walk(c, '$path/${escapePathSeg(c.uniqueDesignation)}', depth + 1);
       }
     }
 
@@ -3662,81 +4889,402 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 编辑单个单位的名称 / 注释 / 编码（补丁式写回树）
+  /// 右键菜单：编辑 / 新增下级 / 新增同级 / 删除。
+  Future<void> _showNodeMenu(
+    OrbatNode node,
+    String path,
+    Offset globalPosition,
+  ) async {
+    final bool isRoot = path == '根';
+    final String? choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        globalPosition.dx,
+        globalPosition.dy,
+        globalPosition.dx,
+        globalPosition.dy,
+      ),
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          value: 'edit',
+          child: Text(tr('编辑…')),
+        ),
+        PopupMenuItem<String>(
+          value: 'addChild',
+          child: Text(tr('新增下级')),
+        ),
+        if (!isRoot)
+          PopupMenuItem<String>(
+            value: 'addSibling',
+            child: Text(tr('新增同级')),
+          ),
+        if (!isRoot) const PopupMenuDivider(),
+        if (!isRoot)
+          PopupMenuItem<String>(
+            value: 'delete',
+            child: Text(tr('删除…')),
+          ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'edit':
+        await _editNode(node, path);
+      case 'addChild':
+        await _addChild(node, path);
+      case 'addSibling':
+        await _addSibling(node, path);
+      case 'delete':
+        await _deleteNode(node, path);
+    }
+  }
+
+  Future<void> _deleteNode(OrbatNode node, String path) async {
+    final tree = _tree;
+    if (tree == null || path == '根') return;
+    final OrbatNode? parent = parentOfPath(tree, path);
+    if (parent == null) return;
+    final int subs = node.count - 1;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext c) => AlertDialog(
+        title: Text(tr('删除单位')),
+        content: Text(
+          subs > 0
+              ? '确定要删除「${node.uniqueDesignation}」单位吗？\n将同时删除 $subs 个下级单位。'
+              : '确定要删除「${node.uniqueDesignation}」单位吗？',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(c).pop(true),
+            child: Text(tr('确定')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final int index = parent.children.indexOf(node);
+    final NodeRemove edit =
+        NodeRemove(root: tree, parent: parent, index: index, node: node);
+    edit.apply();
+    _history.push(edit);
+    _focusPath = null;
+    _applyTreeState(tree, OrbatValidator.validate(tree));
+    _appendLog('已删除单位：$path（含 $subs 个下级）');
+    _snack('已删除：${node.uniqueDesignation}');
+  }
+
+  OrbatNode _newUnitNode(String name) => OrbatNode(
+        uniqueDesignation: name,
+        additionalInformation: '',
+        sidc: Sidc(echelon: '15', entity: '121100').build(),
+      );
+
+  Future<void> _addChild(OrbatNode parent, String path) async {
+    final tree = _tree;
+    if (tree == null) return;
+    final String name = uniqueChildName(parent, tr('新单位'));
+    final OrbatNode child = _newUnitNode(name);
+    final NodeInsert edit = NodeInsert(
+      root: tree,
+      parent: parent,
+      index: parent.children.length,
+      node: child,
+    );
+    edit.apply();
+    _history.push(edit);
+    setState(() => _revealPath = path);
+    _applyTreeState(tree, OrbatValidator.validate(tree));
+    _appendLog('新增下级：$path/$name');
+    await _editNode(child, '$path/${escapePathSeg(name)}');
+    // 展开只生效这一次，之后允许用户重新收起。
+    if (mounted) setState(() => _revealPath = null);
+  }
+
+  Future<void> _addSibling(OrbatNode node, String path) async {
+    final tree = _tree;
+    if (tree == null || path == '根') return;
+    final OrbatNode? parent = parentOfPath(tree, path);
+    if (parent == null) return;
+    final String parentPath = pathOf(tree, parent);
+    final String name = uniqueChildName(parent, tr('新单位'));
+    final OrbatNode sibling = _newUnitNode(name);
+    final int index = parent.children.indexOf(node) + 1;
+    final NodeInsert edit = NodeInsert(
+      root: tree,
+      parent: parent,
+      index: index,
+      node: sibling,
+    );
+    edit.apply();
+    _history.push(edit);
+    _applyTreeState(tree, OrbatValidator.validate(tree));
+    _appendLog('新增同级：$parentPath/$name');
+    await _editNode(sibling, '$parentPath/${escapePathSeg(name)}');
+  }
+
   Future<void> _editNode(OrbatNode node, String path) async {
+    final Sidc? cur = Sidc.parse(node.sidc);
+    final String symbolSet = cur?.symbolSet ?? '10';
+    final String typeMod = cur?.typeMod ?? '00';
+    final String mobilityMod = cur?.mobilityMod ?? '00';
+    final String sectorMod = cur?.sectorMod ?? '00';
+
     final nameCtrl = TextEditingController(text: node.uniqueDesignation);
     final noteCtrl = TextEditingController(text: node.additionalInformation);
-    final sidcCtrl = TextEditingController(text: node.sidc);
 
-    final ok = await showDialog<bool>(
+    String echelon = cur?.echelon ?? '15';
+    if (!kEchelon.containsKey(echelon)) echelon = '15';
+    String entity = cur?.entity ?? '121100';
+
+    const String customCat = '__custom__';
+    String category = '';
+    for (final ({String name, List<(String, String)> items}) cat
+        in kSymbolCategories) {
+      if (cat.items.any(((String, String) e) => e.$1 == entity)) {
+        category = cat.name;
+        break;
+      }
+    }
+    if (category.isEmpty) category = customCat;
+
+    List<(String, String)> itemsFor(String cat) {
+      if (cat == customCat) {
+        return <(String, String)>[
+          (entity, '${kEntity[entity] ?? entity}（当前）'),
+        ];
+      }
+      for (final ({String name, List<(String, String)> items}) c
+          in kSymbolCategories) {
+        if (c.name == cat) return c.items;
+      }
+      return kSymbolCategories.first.items;
+    }
+
+    final InputBorder border =
+        _onyxStyle ? InputBorder.none : const OutlineInputBorder();
+
+    String? errorText;
+    final bool? ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx2, setD) {
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext ctx2, StateSetter setD) {
           final usage = measureNote(noteCtrl.text);
+          final List<(String, String)> items = itemsFor(category);
+          final String sidcPreview = Sidc(
+            symbolSet: symbolSet,
+            echelon: echelon,
+            entity: entity,
+            typeMod: typeMod,
+            mobilityMod: mobilityMod,
+            sectorMod: sectorMod,
+          ).build();
           return AlertDialog(
             title: Text(tr('编辑单位')),
             content: SizedBox(
-              width: 500,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    path,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Theme.of(ctx2).hintColor,
-                      fontFamily: 'Consolas',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: InputDecoration(
-                      labelText: tr('单位名称 / 番号'),
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                      helperText: tr('名称里不能有「空格+左括号」（渲染器会卡死）'),
-                      helperStyle: TextStyle(fontSize: 11),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: noteCtrl,
-                    onChanged: (_) => setD(() {}),
-                    decoration: InputDecoration(
-                      labelText: tr('注释（驻地或职能短名）'),
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                      helperText:
-                          '上限 $kNoteMaxCjk 汉字 / $kNoteMaxLetters 字母 · 当前 ${usage.label}',
-                      helperStyle: TextStyle(
+              width: 580,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      path,
+                      style: TextStyle(
                         fontSize: 11,
-                        color: usage.ok ? null : Colors.orange,
+                        color: Theme.of(ctx2).hintColor,
+                        fontFamily: 'Consolas',
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: sidcCtrl,
-                    style: const TextStyle(fontFamily: 'Consolas'),
-                    decoration: InputDecoration(
-                      labelText: tr('SIDC（30 位数字）'),
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                      helperText: tr('不确定就留原值；保存后会自动纠正明显不一致的位'),
-                      helperStyle: TextStyle(fontSize: 11),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: InputDecoration(
+                        labelText: tr('单位名称 / 番号'),
+                        isDense: true,
+                        border: border,
+                        helperText: tr('名称里不能有「空格+左括号」（渲染器会卡死）'),
+                        helperStyle: const TextStyle(fontSize: 11),
+                      ),
                     ),
-                  ),
-                ],
+                    if (errorText != null) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Text(
+                        errorText!,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFFC4553A),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: noteCtrl,
+                      onChanged: (_) => setD(() {}),
+                      decoration: InputDecoration(
+                        labelText: tr('注释（驻地或职能短名）'),
+                        isDense: true,
+                        border: border,
+                        helperText:
+                            '上限 $kNoteMaxCjk 汉字 / $kNoteMaxLetters 字母 · 当前 ${usage.label}',
+                        helperStyle: TextStyle(
+                          fontSize: 11,
+                          color: usage.ok ? null : Colors.orange,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      initialValue: echelon,
+                      decoration: InputDecoration(
+                        labelText: tr('规模（梯队）'),
+                        isDense: true,
+                        border: border,
+                      ),
+                      items: <DropdownMenuItem<String>>[
+                        for (final MapEntry<String, String> e
+                            in kEchelon.entries)
+                          DropdownMenuItem<String>(
+                            value: e.key,
+                            child: Text(
+                              '${e.value}（${e.key}）',
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                      ],
+                      onChanged: (String? v) {
+                        if (v == null) return;
+                        setD(() => echelon = v);
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Expanded(
+                          flex: 4,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: category,
+                            decoration: InputDecoration(
+                              labelText: tr('图标大类'),
+                              isDense: true,
+                              border: border,
+                            ),
+                            items: <DropdownMenuItem<String>>[
+                              for (final ({
+                                String name,
+                                List<(String, String)> items
+                              }) cat in kSymbolCategories)
+                                DropdownMenuItem<String>(
+                                  value: cat.name,
+                                  child: Text(cat.name,
+                                      style: const TextStyle(fontSize: 13)),
+                                ),
+                              if (category == customCat)
+                                DropdownMenuItem<String>(
+                                  value: customCat,
+                                  child: Text(tr('当前（未分类）'),
+                                      style: const TextStyle(fontSize: 13)),
+                                ),
+                            ],
+                            onChanged: (String? v) {
+                              if (v == null) return;
+                              setD(() {
+                                category = v;
+                                entity = itemsFor(v).first.$1;
+                              });
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 5,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: entity,
+                            decoration: InputDecoration(
+                              labelText: tr('图标'),
+                              isDense: true,
+                              border: border,
+                            ),
+                            items: <DropdownMenuItem<String>>[
+                              for (final (String code, String label) in items)
+                                DropdownMenuItem<String>(
+                                  value: code,
+                                  child: Row(
+                                    children: <Widget>[
+                                      if (symbolAssetForEntity(code) != null)
+                                        Image.asset(
+                                          symbolAssetForEntity(code)!,
+                                          width: 30,
+                                          height: 22,
+                                          fit: BoxFit.contain,
+                                        )
+                                      else
+                                        Container(
+                                          width: 30,
+                                          height: 22,
+                                          color: const Color(0xFFDFDCD4),
+                                        ),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          label,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 13),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                            onChanged: (String? v) {
+                              if (v == null) return;
+                              setD(() => entity = v);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'SIDC：$sidcPreview',
+                      style: TextStyle(
+                        fontFamily: 'Consolas',
+                        fontSize: 11.5,
+                        color: Theme.of(ctx2).hintColor,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            actions: [
+            actions: <Widget>[
               TextButton(
                 onPressed: () => Navigator.of(ctx2).pop(false),
                 child: Text(tr('取消')),
               ),
               FilledButton(
-                onPressed: () => Navigator.of(ctx2).pop(true),
+                onPressed: () {
+                  final String nm = nameCtrl.text.trim();
+                  if (nm.isEmpty) {
+                    setD(() => errorText = '名称不能为空');
+                    return;
+                  }
+                  final OrbatNode? parent = parentOfPath(_tree!, path);
+                  final bool dup = parent != null &&
+                      parent.children.any((OrbatNode c) =>
+                          !identical(c, node) &&
+                          c.uniqueDesignation.trim() == nm);
+                  if (dup) {
+                    setD(() => errorText = '同级已有同名单位，请换一个名称');
+                    return;
+                  }
+                  Navigator.of(ctx2).pop(true);
+                },
                 child: Text(tr('保存')),
               ),
             ],
@@ -3745,12 +5293,20 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     if (ok != true || !mounted) return;
+    final String newSidc = Sidc(
+      symbolSet: symbolSet,
+      echelon: echelon,
+      entity: entity,
+      typeMod: typeMod,
+      mobilityMod: mobilityMod,
+      sectorMod: sectorMod,
+    ).build();
     await _applyNodeEdit(
       path,
       node,
       nameCtrl.text.trim(),
       noteCtrl.text.trim(),
-      sidcCtrl.text.trim(),
+      newSidc,
     );
   }
 
@@ -3832,7 +5388,8 @@ class _HomePageState extends State<HomePage> {
                 height: 1.5,
               ),
               decoration: InputDecoration(
-                border: const OutlineInputBorder(),
+                border:
+                    _onyxStyle ? InputBorder.none : const OutlineInputBorder(),
                 contentPadding: const EdgeInsets.all(10),
                 hintText: tr('生成的 JSON 会出现在这里，可直接修改后点「校验」或「出图」'),
                 helperText: tr('修改后会以文本为准出图；点「校验」可检查红牌问题'),
@@ -3979,7 +5536,11 @@ class _HomePageState extends State<HomePage> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: theme.dividerColor)),
+            border: Border(
+              bottom: BorderSide(
+                color: _onyxStyle ? Colors.transparent : theme.dividerColor,
+              ),
+            ),
           ),
           // 窄窗口自适应：预览栏被拖窄时，右侧按钮收成图标（Tooltip 保留说明），
           // 否则「导出 PNG / 复制 PNG」会被窗口边缘裁掉。
@@ -4048,12 +5609,28 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(width: 4),
                   if (compact)
                     IconButton(
+                      tooltip: tr('海报风 PNG（实验）：本地渲染，白底'),
+                      onPressed: _busy ? null : _renderPoster,
+                      icon: const Icon(Icons.image_outlined, size: 18),
+                    )
+                  else
+                    Tooltip(
+                      message: tr('海报风 PNG（实验）：本地渲染，白底，含标题/图例/页脚'),
+                      child: OutlinedButton.icon(
+                        onPressed: _busy ? null : _renderPoster,
+                        icon: const Icon(Icons.image_outlined, size: 16),
+                        label: Text(tr('海报风 · 实验')),
+                      ),
+                    ),
+                  const SizedBox(width: 4),
+                  if (compact)
+                    IconButton(
                       tooltip: tr('导出 PNG 到指定位置'),
                       onPressed: _exportPng,
                       icon: const Icon(Icons.download_outlined, size: 18),
                     )
                   else
-                    TextButton.icon(
+                    OutlinedButton.icon(
                       onPressed: _exportPng,
                       icon: const Icon(Icons.download_outlined, size: 16),
                       label: Text(tr('导出 PNG')),
@@ -4069,7 +5646,7 @@ class _HomePageState extends State<HomePage> {
                   else
                     Tooltip(
                       message: tr('把当前 PNG 复制到剪贴板，可直接粘贴到微信 / Word'),
-                      child: TextButton.icon(
+                      child: OutlinedButton.icon(
                         onPressed: _pngPath == null ? null : _copyPng,
                         icon: const Icon(Icons.copy_all_outlined, size: 16),
                         label: Text(tr('复制 PNG')),
@@ -4123,7 +5700,7 @@ class _HomePageState extends State<HomePage> {
                   theme,
                   _rendering
                       ? tr('正在出图…\n进度见上方，完整日志在下方')
-                      : tr('点顶部「出图」调用线上渲染器\n需要联网，约 15-60 秒'),
+                      : tr('出图后会在这里预览\n点「出图」开始 · 约 15–60 秒'),
                 )
               : InteractiveViewer(
                   maxScale: 5,
@@ -4329,38 +5906,71 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildStatusBar(ThemeData theme) {
     // SafeArea：手势导航条会盖住 30px 高的状态栏文字
+    final model = widget.settings.model.trim();
+    final bool modelConnected = isModelApiConnected(
+      mode: widget.settings.mode,
+      model: model,
+      apiKey: widget.settings.apiKey,
+    );
+    final String modelLabel =
+        modelConnected ? tf('模型 {m}', {'m': model}) : tr('未连接模型API');
+    final onyx = context.onyx;
+
     return SafeArea(
       top: false,
       child: Container(
-        height: 30,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+        height: _onyxStyle ? 34 : 30,
+        padding: EdgeInsets.symmetric(horizontal: _onyxStyle ? 20 : 14),
         decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: theme.dividerColor)),
-          color: theme.colorScheme.surfaceContainerHighest.withValues(
-            alpha: 0.2,
+          border: Border(
+            top: BorderSide(
+              color: _onyxStyle
+                  ? onyx.lift.withValues(alpha: 0.55)
+                  : theme.dividerColor,
+            ),
           ),
+          color: _onyxStyle
+              ? OnyxColors.page
+              : theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.2,
+                ),
         ),
         child: Row(
           children: [
             if (_busy)
-              const Padding(
-                padding: EdgeInsets.only(right: 8),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
                 child: SizedBox(
                   width: 10,
                   height: 10,
-                  child: CircularProgressIndicator(strokeWidth: 1.5),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.5,
+                    color: _onyxStyle ? onyx.ink : null,
+                  ),
                 ),
               ),
             Expanded(
               child: Text(
                 _stage,
-                style: TextStyle(fontSize: 11, color: theme.hintColor),
+                style: _onyxStyle
+                    ? onyxText(
+                        size: 11,
+                        weight: FontWeight.w500,
+                        color: onyx.ink3,
+                      )
+                    : TextStyle(fontSize: 11, color: theme.hintColor),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
             Text(
-              tf('模型 {m}', {'m': widget.settings.model}),
-              style: TextStyle(fontSize: 11, color: theme.hintColor),
+              modelLabel,
+              style: _onyxStyle
+                  ? onyxText(
+                      size: 11,
+                      weight: FontWeight.w600,
+                      color: modelConnected ? onyx.ink2 : onyx.ink3,
+                    )
+                  : TextStyle(fontSize: 11, color: theme.hintColor),
             ),
           ],
         ),

@@ -92,6 +92,7 @@ export function resolveOutputBases({
   workspaceDirectory = '',
   preferredOutput = '',
   fallbackOutput = '',
+  allowLegacyOutput = true,
 } = {}) {
   const configured = typeof settings.outputDirectory === 'string' ? settings.outputDirectory.trim() : '';
   if (configured) return [path.resolve(configured)];
@@ -99,7 +100,7 @@ export function resolveOutputBases({
   if (typeof workspaceDirectory === 'string' && path.isAbsolute(workspaceDirectory)) {
     bases.push(path.join(workspaceDirectory, '编制插件产物仓库'));
   }
-  if (preferredOutput) bases.push(preferredOutput);
+  if (allowLegacyOutput && preferredOutput) bases.push(preferredOutput);
   if (fallbackOutput) bases.push(fallbackOutput);
   return [...new Set(bases.map((base) => path.resolve(base)))];
 }
@@ -558,15 +559,37 @@ export function createOrbatCli({
     return text;
   }
 
-  async function render(input, { name = 'chart', signal, workspaceDirectory = '' } = {}) {
+  async function render(input, {
+    name = 'chart',
+    signal,
+    workspaceDirectory = '',
+    allowLegacyOutput = true,
+    settingsOverride = null,
+  } = {}) {
     const { json } = await readInputText(input, { signal });
     const checked = await validateJsonText(json, signal);
-    if (!checked.success) return { ...checked, rendered: false };
-    if (!checked.valid) return { ...checked, rendered: false };
+    if (!checked.success) {
+      return {
+        ...checked,
+        rendered: false,
+        outcome: 'error',
+        shouldPresent: false,
+        outputDirectoryResolved: null,
+      };
+    }
+    if (!checked.valid) {
+      return {
+        ...checked,
+        rendered: false,
+        outcome: 'validation_failed',
+        shouldPresent: false,
+        outputDirectoryResolved: null,
+      };
+    }
 
-    const settings = await settingsProvider();
+    const settings = settingsOverride ?? await settingsProvider();
     const normalizedJson = await normalizeForRender(json, signal);
-    const outputDir = await createOutputDirectory(name, settings, workspaceDirectory);
+    const outputDir = await createOutputDirectory(name, settings, workspaceDirectory, { allowLegacyOutput });
     const outputBase = path.join(outputDir.path, sanitizeOutputName(name));
     let keepOutput = false;
     try {
@@ -578,7 +601,15 @@ export function createOrbatCli({
         settings,
       });
       if (result.timedOut) {
-        return { success: false, valid: true, rendered: false, error: 'Rendering timed out; the browser cleanup request was sent.' };
+        return {
+          success: false,
+          valid: true,
+          rendered: false,
+          outcome: 'error',
+          shouldPresent: false,
+          outputDirectoryResolved: outputDir.basePath,
+          error: 'Rendering timed out; the browser cleanup request was sent.',
+        };
       }
 
       if (result.outcome.exitCode !== 0) {
@@ -588,6 +619,9 @@ export function createOrbatCli({
           success: false,
           valid: true,
           rendered: false,
+          outcome: 'error',
+          shouldPresent: false,
+          outputDirectoryResolved: outputDir.basePath,
           error: valueText(stderr) || stdoutTail || `Renderer exit ${result.outcome.exitCode}.`,
         };
       }
@@ -600,6 +634,9 @@ export function createOrbatCli({
         success: true,
         valid: true,
         rendered: true,
+        outcome: 'rendered',
+        shouldPresent: true,
+        outputDirectoryResolved: outputDir.basePath,
         nodeCount: checked.nodeCount,
         nodeVersion: result.nodeVersion,
         outputDirectory: outputDir.path,
@@ -615,14 +652,38 @@ export function createOrbatCli({
     }
   }
 
-  async function selfCheck({ signal } = {}) {
+  async function selfCheck({ signal, workspaceDirectory = '', allowPrivateFallback = true } = {}) {
     const startedAt = Date.now();
     let rendered;
     let cleanupSucceeded = true;
     let settings;
     try {
       settings = await settingsProvider();
-      rendered = await render(JSON.stringify(SELF_CHECK_TREE), { name: 'workflow-self-check', signal });
+      let renderSettings = settings;
+      if (!workspaceDirectory) {
+        // 优先用户显式配置的自检目录，其次用户配置的输出目录，最后私有兜底。
+        // （007 D-02：旧逻辑直接忽略 outputDirectory，导致自检结果与设置不符、e2e 断言失败。）
+        const selfCheckDir = typeof settings.selfCheckDirectory === 'string' ? settings.selfCheckDirectory.trim() : '';
+        const outputDir = typeof settings.outputDirectory === 'string' ? settings.outputDirectory.trim() : '';
+        const configured = selfCheckDir || outputDir;
+        if (configured) {
+          renderSettings = { ...settings, outputDirectory: configured };
+        } else if (allowPrivateFallback) {
+          renderSettings = { ...settings, outputDirectory: isolatedOutput };
+        } else {
+          throw new OrbatCliError(
+            'SELF_CHECK_DIRECTORY_REQUIRED',
+            '设置页自检没有会话工作区。请先在设置里填写“自检临时目录”，或让 Agent 在会话工作区运行 orbat_workflow_self_check（需要目录权限）。',
+          );
+        }
+      }
+      rendered = await render(JSON.stringify(SELF_CHECK_TREE), {
+        name: 'workflow-self-check',
+        signal,
+        workspaceDirectory,
+        allowLegacyOutput: false,
+        settingsOverride: renderSettings,
+      });
       if (rendered.outputDirectory) {
         try {
           await rm(rendered.outputDirectory, { recursive: true, force: true });
@@ -640,10 +701,12 @@ export function createOrbatCli({
       return {
         success,
         rendered: rendered.rendered === true,
+        outcome: rendered.outcome,
+        shouldPresent: false,
         nodeCount: rendered.nodeCount ?? 0,
         nodeVersion: rendered.nodeVersion ?? '',
         elapsedMs: Date.now() - startedAt,
-        outputDirectory: rendered.baseOutputDirectory || settings.outputDirectory || preferredOutput,
+        outputDirectory: rendered.baseOutputDirectory || renderSettings.outputDirectory || '',
         checks,
         ...(rendered.error ? { error: valueText(rendered.error, 1_000) } : {}),
         summary: success
@@ -655,13 +718,16 @@ export function createOrbatCli({
       return {
         success: false,
         rendered: false,
+        outcome: 'error',
+        shouldPresent: false,
         nodeCount: 0,
         nodeVersion: '',
         elapsedMs: Date.now() - startedAt,
-        outputDirectory: settings?.outputDirectory || preferredOutput,
+        outputDirectory: settings?.outputDirectory || '',
         checks: [
           { name: 'Workflow / 工作流', passed: false, detail: valueText(error?.message ?? String(error), 1_000) },
         ],
+        ...(error?.code ? { code: error.code } : {}),
         error: valueText(error?.message ?? String(error), 1_000),
         summary: `工作流自检失败：${valueText(error?.message ?? String(error), 1_000)} / Workflow self-check failed: ${valueText(error?.message ?? String(error), 1_000)}`,
       };
@@ -729,13 +795,14 @@ export function createOrbatCli({
     }
   }
 
-  async function createOutputDirectory(name, settings = {}, workspaceDirectory = '') {
+  async function createOutputDirectory(name, settings = {}, workspaceDirectory = '', { allowLegacyOutput = true } = {}) {
     const configured = typeof settings.outputDirectory === 'string' ? settings.outputDirectory.trim() : '';
     const candidates = resolveOutputBases({
       settings,
       workspaceDirectory,
       preferredOutput,
       fallbackOutput,
+      allowLegacyOutput,
     });
     let lastError;
     for (const base of candidates) {

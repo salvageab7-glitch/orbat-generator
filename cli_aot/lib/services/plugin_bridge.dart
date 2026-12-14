@@ -129,31 +129,48 @@ class PluginBridge {
       return report;
     }
 
-    // 解析 + 归一化
-    final tree = parseTreeJson(raw);
-    if (tree == null) {
-      report['error'] = 'JSON 解析失败：不是合法或超出限制的编制树';
+    // 解析 + 归一化 + 校验。
+    // 注意：parseTreeJson 对超限结构是 **抛异常**（不是返回 null），归一化也可能抛。
+    // 这些异常必须在这里收口：否则会冒泡到批处理循环，整批中止、源文件不归档，
+    // 下次扫描又撞同一文件 —— 单个坏文件就能把模式三队列永久堵死（007 B-01）。
+    OrbatNode? parsed;
+    ValidationReport validation;
+    String normalized;
+    try {
+      final tree = parseTreeJson(raw);
+      if (tree == null) {
+        report['error'] = 'JSON 解析失败：不是合法或超出限制的编制树';
+        await _writeReport(base, report);
+        await _archiveSource(jsonFile);
+        return report;
+      }
+      final String commandLevelsInput = tree.commandLevels.trim();
+      final String? pref =
+          (commandLevelsOverride == '2' || commandLevelsOverride == '3')
+              ? commandLevelsOverride
+              : null;
+      final String commandLevelsOutput =
+          pref ?? (commandLevelsInput == '2' ? '2' : '3');
+      normalized = normalizeTreeJson(
+        tree,
+        commandLevels: commandLevelsOutput,
+        adaptForRender: true,
+      );
+      final parsedTree = parseTreeJson(normalized);
+      if (parsedTree == null) {
+        throw const FormatException('归一化结果无法解析回编制树');
+      }
+      parsed = parsedTree;
+      validation = OrbatValidator.validate(parsedTree);
+      report['commandLevelsInput'] = commandLevelsInput;
+      report['commandLevelsOutput'] = commandLevelsOutput;
+      report['commandLevelsSource'] = pref != null ? 'settings' : 'json';
+    } catch (e) {
+      report['error'] = 'JSON 结构无效或超出限制：$e';
       await _writeReport(base, report);
       await _archiveSource(jsonFile);
       return report;
     }
-    final String commandLevelsInput = tree.commandLevels.trim();
-    final String? pref =
-        (commandLevelsOverride == '2' || commandLevelsOverride == '3')
-            ? commandLevelsOverride
-            : null;
-    final String commandLevelsOutput =
-        pref ?? (commandLevelsInput == '2' ? '2' : '3');
-    final normalized = normalizeTreeJson(
-      tree,
-      commandLevels: commandLevelsOutput,
-      adaptForRender: true,
-    );
-    final parsed = parseTreeJson(normalized)!;
-    final validation = OrbatValidator.validate(parsed);
-    report['commandLevelsInput'] = commandLevelsInput;
-    report['commandLevelsOutput'] = commandLevelsOutput;
-    report['commandLevelsSource'] = pref != null ? 'settings' : 'json';
     report['nodeCount'] = _countNodes(parsed);
     report['depth'] = _depth(parsed);
     report['red'] = validation.issues
@@ -165,8 +182,15 @@ class PluginBridge {
         .map((i) => {'path': i.path, 'message': i.message})
         .toList();
     report['ok'] = validation.ok;
-    await File('$outboxDir/$artifactBase.normalized.json')
-        .writeAsString(normalized, flush: true);
+    try {
+      await File('$outboxDir/$artifactBase.normalized.json')
+          .writeAsString(normalized, flush: true);
+    } catch (e) {
+      report['error'] = '归一化结果写入失败：$e';
+      await _writeReport(base, report);
+      await _archiveSource(jsonFile);
+      return report;
+    }
 
     // 红牌阻断出图：与桌面/GUI/CLI 的契约一致，避免把错误编制图当成功产物。
     if (!validation.ok) {

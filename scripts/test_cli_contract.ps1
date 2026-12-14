@@ -20,6 +20,13 @@ if (-not (Test-Path -LiteralPath $cli)) {
   throw "找不到 CLI 源码：$cli"
 }
 
+$versionSrc = Get-Content -LiteralPath (Join-Path $app 'lib\core\version.dart') -Raw -Encoding UTF8
+$versionMatch = [regex]::Match($versionSrc, "kAppVersion\s*=\s*'([^']+)'")
+if (-not $versionMatch.Success) {
+  throw '无法从 lib/core/version.dart 读取版本号'
+}
+$expectedVersion = $versionMatch.Groups[1].Value
+
 if ([string]::IsNullOrWhiteSpace($Dart)) {
   $dartCmd = Get-Command dart -ErrorAction SilentlyContinue
   if ($dartCmd) {
@@ -144,7 +151,7 @@ try {
     Assert-Equal $r.Code 0 'exit code'
     $j = Get-CliJson -Result $r -Name 'version'
     Assert-Equal $j.command 'version' 'command'
-    Assert-Equal $j.data.version '0.3.6' 'version'
+    Assert-Equal $j.data.version $expectedVersion 'version'
     Assert-Equal $j.data.protocol 1 'protocol'
     Assert-True ($r.Text.StartsWith('{') -and $r.Text.EndsWith('}')) 'stdout 不是单个 JSON 对象'
   }

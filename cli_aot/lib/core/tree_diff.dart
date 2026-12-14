@@ -52,7 +52,8 @@ class TreeDiffer {
     void index(OrbatNode n, String path, Map<String, OrbatNode> out) {
       out[path] = n;
       for (var i = 0; i < n.children.length; i++) {
-        index(n.children[i], '$path/${n.children[i].uniqueDesignation}#$i', out);
+        index(
+            n.children[i], '$path/${n.children[i].uniqueDesignation}#$i', out);
       }
     }
 

@@ -1,6 +1,6 @@
 # ORBAT CLI adapter protocol
 
-Version: ORBAT Generator `0.3.7-beta`; CLI protocol `1`; current implementation target: Windows x64.
+Version: ORBAT Generator `0.3.8-beta`; CLI protocol `1`; current implementation target: Windows x64.
 
 This document is the stable seam between the ORBAT CLI/runtime and agent hosts. A host does not need DSH: validate and normalize JSON with the CLI using explicit argument vectors, parse one JSON object from stdout, then pass normalized JSON to the included Node renderer scripts. Implement your own managed-process lifetime and file-delivery behavior. Do not build a shell command string.
 
@@ -28,7 +28,7 @@ orbat-cli.exe --version
 Returns one JSON envelope:
 
 ```json
-{"ok":true,"command":"version","data":{"version":"0.3.7-beta","protocol":1}}
+{"ok":true,"command":"version","data":{"version":"0.3.8-beta","protocol":1}}
 ```
 
 `config` also exposes `data.version` and `data.protocol`, so a host can check compatibility without a separate process. `protocol` increments only when the envelope or field semantics change.

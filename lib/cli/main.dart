@@ -645,6 +645,44 @@ Future<void> _cmdRender(List<String> args) async {
     return;
   }
 
+  // 红牌门禁：与 Agent 插件（有红牌不得出图）保持一致（007 D-01）。
+  // 合法输入（含仅有警告）不受影响；确需人工确认时用 --allow-red 显式绕过。
+  final gate = OrbatValidator.validate(root);
+  if (!gate.ok && !args.contains('--allow-red')) {
+    _out(_ok('render', {
+      'source': sourceInfo,
+      'nodeCount': gate.nodeCount,
+      'depth': gate.depth,
+      'ok': false,
+      'deliverable': false,
+      'error': '存在红牌错误（${gate.redCount} 条），已跳过出图',
+      'redCount': gate.redCount,
+      'warnCount': gate.warnCount,
+      'issues': gate.issues
+          .map((i) => {
+                'level': i.level,
+                'path': i.path,
+                'message': i.message,
+              })
+          .toList(),
+      'render': {
+        'ok': false,
+        'skipped': true,
+        'reason': '存在红牌错误，已跳过出图（如需强制出图加 --allow-red）',
+      },
+      'outputDir': (inputPath ?? imagePath ?? textPath) != null
+          ? File((inputPath ?? imagePath ?? textPath)!).parent.path
+          : _defaultCliOutputDir(),
+    }, ok: false));
+    exitCode = 3;
+    return;
+  }
+
+  // 显式绕过时在 notices 留痕，便于事后追溯。
+  final List<String> gateNotices = !gate.ok
+      ? ['已用 --allow-red 绕过红牌门禁（红牌 ${gate.redCount} 条），产物仅供人工确认']
+      : const <String>[];
+
   // 确定输出基名：显式 --out 优先；否则用输入目录 + 日期 + 根名
   final resolvedBase = outBase ??
       () {
@@ -674,7 +712,7 @@ Future<void> _cmdRender(List<String> args) async {
     'svg': r.svgPath,
     'error': r.error ?? (r.ok ? null : '渲染失败'),
     'elapsedMs': r.elapsed.inMilliseconds,
-    'notices': r.notices,
+    'notices': [...gateNotices, ...r.notices],
     'layout': rendered.layout,
     if (r.quality != null) 'quality': r.quality!.toJson(),
   };
@@ -1380,11 +1418,13 @@ batch / tutorial / prompts / retry-tile:
   data.logs 给出正常日志/错误报告路径；失败顶层另有 errorReport
   exit code: 0=成功 1=执行失败 2=参数错误 3=校验/自检/批量/audit --strict 发现问题
   render 失败时顶层 ok=false 且 exit=1；validate 红牌仍返回顶层 ok=true、exit=3
+  render 遇到红牌默认不出图（exit=3）；确需强制出图加 --allow-red（notices 会留痕）
 
 示例:
   orbat.bat --version
   orbat.bat validate --in 编制.json
   orbat.bat render --in 编制.json --out 输出名 --no-white-bg
+  orbat.bat render --in 编制.json --allow-red        # 红牌强制出图（仅人工确认）
   orbat.bat normalize --in 编制.json --adapt-for-render
   orbat.bat generate --image 图.png --out 编制.json
   orbat.bat generate --image 图.png --raw-names --out 原文.json

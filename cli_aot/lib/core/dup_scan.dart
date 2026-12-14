@@ -46,10 +46,12 @@ List<DuplicateGroup> scan(OrbatNode root) {
   void walk(OrbatNode node, String path) {
     final key = normalizeName(node.uniqueDesignation);
     if (key.isNotEmpty) {
-      index.putIfAbsent(key, () => []).add((path: path, name: node.uniqueDesignation));
+      index
+          .putIfAbsent(key, () => [])
+          .add((path: path, name: node.uniqueDesignation));
     }
     for (final c in node.children) {
-      walk(c, '$path/${c.uniqueDesignation}');
+      walk(c, '$path/${escapePathSeg(c.uniqueDesignation)}');
     }
   }
 
@@ -103,8 +105,9 @@ int autoMerge(OrbatNode root, {List<String>? log}) {
       if (_isAncestor(h.node, keeper)) continue;
       // 把被删节点的子节点并入保留者（同名子节点不重复并入）
       for (final child in h.node.children) {
-        final exists = keeper.children.any(
-            (c) => normalizeName(c.uniqueDesignation) == normalizeName(child.uniqueDesignation));
+        final exists = keeper.children.any((c) =>
+            normalizeName(c.uniqueDesignation) ==
+            normalizeName(child.uniqueDesignation));
         if (!exists) keeper.children.add(child);
       }
       // 按"对象身份"重新定位索引：跨父节点 + 前面的删除都可能让旧索引失效
@@ -112,7 +115,8 @@ int autoMerge(OrbatNode root, {List<String>? log}) {
       if (idx >= 0) {
         h.parent.children.removeAt(idx);
         merged++;
-        log?.add('合并重复「${h.node.uniqueDesignation}」（原路径 ${g.paths.length > k ? g.paths[k] : "?"}）');
+        log?.add(
+            '合并重复「${h.node.uniqueDesignation}」（原路径 ${g.paths.length > k ? g.paths[k] : "?"}）');
       }
     }
   }

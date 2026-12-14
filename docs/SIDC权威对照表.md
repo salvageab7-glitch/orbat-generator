@@ -1,7 +1,7 @@
 # SIDC 权威对应表（spatialillusions.com/unitgenerator）
 
 > 数据源：<https://spatialillusions.com/unitgenerator/>（site 内置 milsymbol / MIL-STD-2525D 码表）  
-> 抓取日期：2026-11-19　用途：SIDC 30 位码「主实体段（位 10-15）」与「梯队段（位 8-9）」的权威对应。
+> 抓取日期：2026-11-19　用途：SIDC 30 位码「主实体段（0-based 位 10-15）」与「梯队段（0-based 位 8-9）」的权威对应。
 
 30 位结构：`1303` + 符号集(10陆/01空) + `00` + **梯队(2)** + **主实体(6)** + 类型(2) + 机动(2) + 扇区(2) + `00000000`
 

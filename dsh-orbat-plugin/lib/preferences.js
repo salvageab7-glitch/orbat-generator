@@ -9,7 +9,15 @@ const MAX_OUTPUT_DIRECTORY_CHARS = 1_024;
 export const DEFAULT_PREFERENCES = Object.freeze({
   whiteBackground: true,
   outputDirectory: '',
+  selfCheckDirectory: '',
 });
+
+export function getOutputPolicy() {
+  return {
+    outputPolicy: 'session-workspace-first',
+    workspaceOutputDirectoryName: '编制插件产物仓库',
+  };
+}
 
 export class PreferencesError extends Error {
   constructor(code, message, options) {
@@ -42,7 +50,7 @@ export function normalizePreferences(value, { partial = false } = {}) {
     throw new PreferencesError('INVALID_SETTINGS', 'Settings must be a JSON object.');
   }
   for (const key of Object.keys(value)) {
-    if (!['whiteBackground', 'outputDirectory'].includes(key)) {
+    if (!['whiteBackground', 'outputDirectory', 'selfCheckDirectory'].includes(key)) {
       throw new PreferencesError('UNKNOWN_SETTING', `Unknown setting: ${key}.`);
     }
   }
@@ -57,6 +65,10 @@ export function normalizePreferences(value, { partial = false } = {}) {
   if (!partial || Object.hasOwn(value, 'outputDirectory')) {
     const directory = Object.hasOwn(value, 'outputDirectory') ? value.outputDirectory : DEFAULT_PREFERENCES.outputDirectory;
     normalized.outputDirectory = normalizeOutputDirectory(directory);
+  }
+  if (!partial || Object.hasOwn(value, 'selfCheckDirectory')) {
+    const directory = Object.hasOwn(value, 'selfCheckDirectory') ? value.selfCheckDirectory : DEFAULT_PREFERENCES.selfCheckDirectory;
+    normalized.selfCheckDirectory = normalizeOutputDirectory(directory);
   }
   if (partial && Object.keys(normalized).length === 0) {
     throw new PreferencesError('EMPTY_SETTINGS_PATCH', 'Provide at least one supported setting.');
@@ -226,7 +238,9 @@ export function registerPreferencesRoutes(webServer, { store, selfCheck }) {
           sendJson(res, 200, {
             ok: true,
             settings: await store.read(),
+            ...getOutputPolicy(),
             defaultOutputDirectory: store.getDefaultOutputDirectory?.() ?? getDefaultOutputDirectory(),
+            legacyDefaultOutputDirectory: store.getDefaultOutputDirectory?.() ?? getDefaultOutputDirectory(),
           });
           return;
         }
@@ -235,7 +249,9 @@ export function registerPreferencesRoutes(webServer, { store, selfCheck }) {
           sendJson(res, 200, {
             ok: true,
             settings: await store.update(patch),
+            ...getOutputPolicy(),
             defaultOutputDirectory: store.getDefaultOutputDirectory?.() ?? getDefaultOutputDirectory(),
+            legacyDefaultOutputDirectory: store.getDefaultOutputDirectory?.() ?? getDefaultOutputDirectory(),
           });
           return;
         }
@@ -245,7 +261,7 @@ export function registerPreferencesRoutes(webServer, { store, selfCheck }) {
           res.once('close', () => {
             if (!res.writableEnded) controller.abort();
           });
-          const result = await selfCheck({ signal: controller.signal });
+          const result = await selfCheck({ signal: controller.signal, allowPrivateFallback: false });
           sendJson(res, result.success ? 200 : 503, { ok: result.success, result });
           return;
         }

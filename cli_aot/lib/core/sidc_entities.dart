@@ -100,7 +100,8 @@ const Map<String, String> kLandEntityFull = {
   "140103": "Reconnaissance",
   "140104": "{Disused}",
   "140105": "Reconnaissance Equipped",
-  "140106": "Chemical, Biological, Radiological, Nuclear, and High-Yield Explosives",
+  "140106":
+      "Chemical, Biological, Radiological, Nuclear, and High-Yield Explosives",
   "140200": "Combat Support (Maneuver Enhancement)",
   "140300": "Criminal Investigation Division",
   "140400": "Diving",
@@ -215,7 +216,8 @@ const Map<String, String> kLandEntityFull = {
   "180400": "Multinational (MN)",
   "190000": "Emergency Operation",
   "200000": "Law Enforcement",
-  "200100": "Bureau of Alcohol, Tobacco, Firearms and Explosives (ATF) (Department of Justice)",
+  "200100":
+      "Bureau of Alcohol, Tobacco, Firearms and Explosives (ATF) (Department of Justice)",
   "200200": "Border Patrol",
   "200300": "Customs Service",
   "200400": "Drug Enforcement Administration (DEA)",
@@ -270,7 +272,8 @@ const Map<String, String> kAirEntityFull = {
   "110132": "Escort",
   "110133": "Electronic Attack (EA)",
   "110200": "Rotary Wing",
-  "110300": "Unmanned Aircraft (UA) / Unmanned Aerial Vehicle (UAV) / Unmanned Aircraft System (UAS) / Remotely Piloted Vehicle (RPV)",
+  "110300":
+      "Unmanned Aircraft (UA) / Unmanned Aerial Vehicle (UAV) / Unmanned Aircraft System (UAS) / Remotely Piloted Vehicle (RPV)",
   "110400": "Vertical–Takeoff UAV (VT–UAV)",
   "110500": "Lighter Than Air",
   "110600": "Airship",
@@ -278,7 +281,8 @@ const Map<String, String> kAirEntityFull = {
   "120000": "Civilian",
   "120100": "Fixed Wing",
   "120200": "Rotary Wing",
-  "120300": "Unmanned Aircraft (UA) / Unmanned Aerial Vehicle (UAV) / Unmanned Aircraft System (UAS) / Remotely Piloted Vehicle (RPV)",
+  "120300":
+      "Unmanned Aircraft (UA) / Unmanned Aerial Vehicle (UAV) / Unmanned Aircraft System (UAS) / Remotely Piloted Vehicle (RPV)",
   "120400": "Lighter Than Air",
   "120500": "Airship",
   "120600": "Tethered Lighter than Air",

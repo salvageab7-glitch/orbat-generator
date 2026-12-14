@@ -7,6 +7,7 @@ import 'core/logger.dart';
 import 'i18n/l10n.dart';
 import 'ui/l10n_ui.dart';
 import 'ui/home_page.dart';
+import 'ui/theme/onyx_theme.dart';
 import 'services/settings_store.dart';
 
 /// 单实例锁：绑定本机固定端口，进程退出时系统自动释放。
@@ -191,6 +192,8 @@ Future<void> main(List<String> args) async {
   final autoRender = args.contains('--render');
   // `--generate` 传入图片路径时自动识图（软件本体的命令行入口，与 CLI 等价）
   final autoGenerate = args.contains('--generate');
+  // `--poster` 载入 JSON 后自动出「海报风」PNG（本地渲染，可离线/给 Agent 用）
+  final autoPoster = args.contains('--poster');
   final imageArg = pathExists && isImage ? jsonArg.first : null;
   AppLogger.instance.info(
     'app',
@@ -204,6 +207,7 @@ Future<void> main(List<String> args) async {
       autoRender: autoRender,
       initialImagePath: imageArg,
       autoGenerate: autoGenerate,
+      autoPoster: autoPoster,
     ),
   );
 }
@@ -214,6 +218,7 @@ class OrbatApp extends StatefulWidget {
   final bool autoRender;
   final String? initialImagePath;
   final bool autoGenerate;
+  final bool autoPoster;
   const OrbatApp({
     super.key,
     required this.settings,
@@ -221,6 +226,7 @@ class OrbatApp extends StatefulWidget {
     this.autoRender = false,
     this.initialImagePath,
     this.autoGenerate = false,
+    this.autoPoster = false,
   });
 
   @override
@@ -229,8 +235,11 @@ class OrbatApp extends StatefulWidget {
 
 // 统一字体：微软雅黑。系统自带、零体积，中文和西文（含俄文字母、数字）字重一致，
 // 避免默认 Segoe UI 在中文回退时出现行高与字形跳变。
-const _uiFont = 'Microsoft YaHei';
-const _fontFallback = <String>['Microsoft YaHei', 'Segoe UI', 'SimSun'];
+final String _uiFont =
+    Platform.isAndroid ? 'Noto Sans CJK SC' : 'Microsoft YaHei';
+final List<String> _fontFallback = Platform.isAndroid
+    ? const <String>['Noto Sans CJK SC', 'Noto Sans SC']
+    : const <String>['Microsoft YaHei'];
 const _seed = Color(0xFF2E6BE6);
 
 final ThemeData _lightTheme = ThemeData(
@@ -254,6 +263,18 @@ final ThemeData _darkTheme = ThemeData(
   scaffoldBackgroundColor: const Color(0xFF15171C),
 );
 
+final ThemeData _onyxLightTheme = buildOnyxTheme(
+  brightness: Brightness.light,
+  fontFamily: _uiFont,
+  fontFamilyFallback: _fontFallback,
+);
+
+final ThemeData _onyxDarkTheme = buildOnyxTheme(
+  brightness: Brightness.dark,
+  fontFamily: _uiFont,
+  fontFamilyFallback: _fontFallback,
+);
+
 class _OrbatAppState extends State<OrbatApp> {
   ThemeMode _themeMode = ThemeMode.dark;
 
@@ -271,7 +292,9 @@ class _OrbatAppState extends State<OrbatApp> {
         autoRender: widget.autoRender,
         initialImagePath: widget.initialImagePath,
         autoGenerate: widget.autoGenerate,
+        autoPoster: widget.autoPoster,
         onToggleTheme: _toggleTheme,
+        onUiStyleChanged: _refreshStyle,
       );
     }
     return _homePage!;
@@ -281,6 +304,8 @@ class _OrbatAppState extends State<OrbatApp> {
         _themeMode =
             _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
       });
+
+  void _refreshStyle() => setState(() {});
 
   @override
   Widget build(BuildContext context) {
@@ -292,14 +317,15 @@ class _OrbatAppState extends State<OrbatApp> {
   }
 
   Widget _buildApp(AppLang lang, int revision) {
+    final bool onyx = widget.settings.uiStyle == 'onyx';
     return MaterialApp(
       navigatorKey: navigatorKey,
       title: tr('编制图生成器'),
       debugShowCheckedModeBanner: false,
       themeMode: _themeMode,
       themeAnimationDuration: Duration.zero,
-      theme: _lightTheme,
-      darkTheme: _darkTheme,
+      theme: onyx ? _onyxLightTheme : _lightTheme,
+      darkTheme: onyx ? _onyxDarkTheme : _darkTheme,
       home: _homeFor(revision),
     );
   }

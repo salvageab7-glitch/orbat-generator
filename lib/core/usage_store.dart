@@ -114,8 +114,7 @@ class UsageStore {
         final t = l.trim();
         if (t.isEmpty) continue;
         try {
-          out.add(UsageEntry.fromJson(
-              jsonDecode(t) as Map<String, dynamic>));
+          out.add(UsageEntry.fromJson(jsonDecode(t) as Map<String, dynamic>));
         } catch (_) {
           // 跳过坏行，不影响其他记录
         }
@@ -136,8 +135,7 @@ class UsageStore {
       final sameDay = e.time.year == now.year &&
           e.time.month == now.month &&
           e.time.day == now.day;
-      final sameMonth =
-          e.time.year == now.year && e.time.month == now.month;
+      final sameMonth = e.time.year == now.year && e.time.month == now.month;
 
       if (sameDay) {
         tCalls++;

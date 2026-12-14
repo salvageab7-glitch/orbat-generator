@@ -59,7 +59,7 @@ The CLI JSON protocol is documented in [`CLI-PROTOCOL.md`](CLI-PROTOCOL.md). Oth
 
 ## Current release status
 
-This is the `0.3.7-beta` public release bundle, built for the DSH `0.2.2-rc.5` plugin contract and published with the ORBAT Generator `0.3.7-beta` desktop release. It includes the Settings page for PNG background/output directory, the shared workflow self-check, path-based validation/rendering, the 0.3.6 SIDC/echelon fixes, and the default workspace `编制插件产物仓库` output policy. It uses an existing Node.js 24+ installation when available; otherwise it downloads pinned Node.js `v24.22.3`, verifies the archive and executable SHA-256 values, and keeps the binary and upstream `LICENSE` in the current user's LocalAppData. The Host settings route, settings persistence, self-check workflow, Client registration/localization, workspace output, path input, HQ echelon fallback, and PNG/SVG rendering have been verified.
+This is the `0.3.8-beta` public release bundle, built for the DSH `0.2.2-rc.5` plugin contract and published with the ORBAT Generator `0.3.8-beta` desktop release. It includes the Settings page for PNG background/output directory, the shared workflow self-check, path-based validation/rendering, the 0.3.6 SIDC/echelon fixes, and the default workspace `编制插件产物仓库` output policy. It uses an existing Node.js 24+ installation when available; otherwise it downloads pinned Node.js `v24.22.3`, verifies the archive and executable SHA-256 values, and keeps the binary and upstream `LICENSE` in the current user's LocalAppData. The Host settings route, settings persistence, self-check workflow, Client registration/localization, workspace output, path input, HQ echelon fallback, and PNG/SVG rendering have been verified.
 
 ---
 
@@ -105,6 +105,10 @@ DSH 子进程适配器通过固定 argv 分别启动校验 CLI 和 Node renderer
 
 工具结果最多返回 50 条校验问题，并用 `issueCount`、`issuesTruncated` 表明是否还有未展示的问题。CLI stdout 是单个 JSON 对象，诊断信息写入 stderr。
 
+`success=true` 只表示工具调用完成；是否出图必须读 `rendered` 与 `outcome`。红牌返回 `rendered=false, outcome="validation_failed", shouldPresent=false`；成功出图返回 `outcome="rendered"` 和实际目录 `outputDirectoryResolved`。
+
+设置页未配置输出目录时显示“跟随当前会话工作区/编制插件产物仓库”，不再把旧版 Documents 当作实际默认。设置页 HTTP 自检没有会话工作区，需在设置里填写“自检临时目录”，或让 Agent 在会话工作区运行 `orbat_workflow_self_check`。
+
 ## 本地安装
 
 通过 DSH Plugin Manager 安装，不要手动向 DSH profile 目录复制文件：
@@ -122,4 +126,4 @@ DSH 子进程适配器通过固定 argv 分别启动校验 CLI 和 Node renderer
 
 ## 当前状态
 
-这是 `0.3.7-beta` 公开版插件包，基于当前 DSH `0.2.2-rc.5` 插件契约，并与 ORBAT Generator `0.3.6` 桌面版一同发布。本版本包含设置页面（PNG 背景和默认输出目录）、与 Agent 自检工具共用的工作流检查、`path` 文件输入、0.3.6 的 SIDC/梯队修正，以及默认写入会话工作区 `编制插件产物仓库` 的策略。若系统没有 Node.js 24+，插件会从 Node.js 官方站点下载固定的 `v24.22.3`，校验归档和可执行文件 SHA-256，并将二进制及上游 `LICENSE` 保存在当前用户的 LocalAppData。Host 设置路由、设置持久化、自检工作流、Client 注册/语言、工作区落盘、path 输入、HQ 梯队兜底和 PNG/SVG 渲染均已验证。
+这是 `0.3.8-beta` 公开版插件包，基于当前 DSH `0.2.2-rc.5` 插件契约，并与 ORBAT Generator `0.3.8-beta` 桌面版一同发布。本版本包含设置页面（PNG 背景、输出策略和自检临时目录）、与 Agent 自检工具共用的工作流检查、`path` 文件输入、0.3.8-beta 的 SIDC/梯队修正，以及默认写入会话工作区 `编制插件产物仓库` 的策略。若系统没有 Node.js 24+，插件会从 Node.js 官方站点下载固定的 `v24.22.3`，校验归档和可执行文件 SHA-256，并将二进制及上游 `LICENSE` 保存在当前用户的 LocalAppData。Host 设置路由、设置持久化、自检工作流、Client 注册/语言、工作区落盘、path 输入、HQ 梯队兜底和 PNG/SVG 渲染均已验证。

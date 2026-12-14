@@ -13,7 +13,7 @@ import '../core/secret_store.dart';
 
 class SettingsStore {
   /// 配置文件 schema 版本。新增字段/改语义时递增，并在 _migrate 里写迁移逻辑。
-  static const int currentConfigVersion = 10;
+  static const int currentConfigVersion = 11;
 
   /// 默认 API 地址（DeepSeek；可改为任意 OpenAI 兼容 /v1 地址）。
   static const String defaultApiBaseUrl = 'https://api.deepseek.com';
@@ -73,6 +73,9 @@ class SettingsStore {
   /// 界面语言：'zh' / 'en'（默认跟随系统）
   String language;
 
+  /// 界面风格：'classic'（现有界面）/ 'onyx'（Onyx Chapters 实验风格）
+  String uiStyle;
+
   /// 是否已跑过首次启动自检（只自动跑一次，之后可在界面手动触发）
   bool firstRunSelfCheckDone;
 
@@ -105,6 +108,7 @@ class SettingsStore {
     this.emitSvg = false,
     this.forceChinese = true,
     this.language = '',
+    this.uiStyle = 'onyx',
     this.firstRunSelfCheckDone = false,
     this.modeChosen = false,
     this.languageChosen = false,
@@ -114,6 +118,18 @@ class SettingsStore {
   /// 安卓端配置目录（应用私有 support 目录下 config/）。
   /// main() 启动时由 path_provider 初始化；null = 尚未初始化（退化到回退目录）。
   static Directory? androidConfigDir;
+
+  /// 实际用于读写的配置文件。正常情况下就是 [configDir]/config.json；
+  /// 配置目录不可写（低完整性/沙箱/受控环境）时退到 exe 旁的可写目录。
+  static File? _activeFile;
+  static bool _usingFallback = false;
+  static String? _fallbackReason;
+
+  static bool get usingFallback => _usingFallback;
+  static String? get fallbackReason => _fallbackReason;
+
+  /// 当前实际配置路径（用于日志/设置页显示）。
+  static String get configPath => (_activeFile ?? _file).path;
 
   /// 配置文件目录：%APPDATA%\OrbatGenerator（Windows）
   /// / 应用私有目录 config/（Android，path_provider）
@@ -137,7 +153,60 @@ class SettingsStore {
 
   static File get _file => File('${configDir.path}/config.json');
 
+  /// 配置目录写不进去时的候选位置（按“最便携、最可能可写”排序）。
+  static List<Directory> _fallbackDirs() {
+    final dirs = <Directory>[];
+    void add(Directory? d) {
+      if (d == null) return;
+      final p = d.path.toLowerCase();
+      if (dirs.any((x) => x.path.toLowerCase() == p)) return;
+      dirs.add(d);
+    }
+
+    try {
+      final exeDir = File(Platform.resolvedExecutable).parent;
+      add(Directory('${exeDir.path}${Platform.pathSeparator}orbat-config'));
+    } catch (_) {}
+    try {
+      add(Directory(
+          '${Directory.current.path}${Platform.pathSeparator}orbat-config'));
+    } catch (_) {}
+    final local = Platform.environment['LOCALAPPDATA'];
+    if (local != null && local.isNotEmpty) {
+      add(Directory('$local${Platform.pathSeparator}OrbatGenerator'));
+    }
+    try {
+      add(Directory(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}orbat-config'));
+    } catch (_) {}
+    return dirs;
+  }
+
+  static bool _probeWritable(Directory dir) {
+    try {
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final probe =
+          File('${dir.path}${Platform.pathSeparator}.config_probe_$pid');
+      probe.writeAsStringSync('ok');
+      probe.deleteSync();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Directory? _firstWritableFallback() {
+    for (final d in _fallbackDirs()) {
+      if (d.path.toLowerCase() == configDir.path.toLowerCase()) continue;
+      if (_probeWritable(d)) return d;
+    }
+    return null;
+  }
+
   static Future<SettingsStore> load() async {
+    _activeFile = null;
+    _usingFallback = false;
+    _fallbackReason = null;
     final store = SettingsStore(renderScriptPath: await _guessRenderScript());
     // 环境变量优先：分发给其他用户 / AI Agent 调用时，本机往往没有
     // config.json，用 DEEPSEEK_API_KEY 环境变量传 key 最方便，也避免在
@@ -152,10 +221,56 @@ class SettingsStore {
       store._apiKeyFromEnvironment = true;
     }
     var needsConfigRewrite = false;
+    final primary = _file;
+    final primaryWritable = _probeWritable(configDir);
+    File? source;
+    if (primaryWritable) {
+      source = primary;
+      // 正常情况下以 %APPDATA% 为准；但若上次在受限环境里写到了便携位置，
+      // 且那份更新，则读便携配置，避免“设置看起来丢了”。
+      File? newestFallback;
+      for (final d in _fallbackDirs()) {
+        final f = File('${d.path}${Platform.pathSeparator}config.json');
+        try {
+          if (f.existsSync() &&
+              (newestFallback == null ||
+                  f
+                      .lastModifiedSync()
+                      .isAfter(newestFallback.lastModifiedSync()))) {
+            newestFallback = f;
+          }
+        } catch (_) {}
+      }
+      try {
+        if (newestFallback != null &&
+            (!primary.existsSync() ||
+                newestFallback
+                    .lastModifiedSync()
+                    .isAfter(primary.lastModifiedSync()))) {
+          source = newestFallback;
+        }
+      } catch (_) {}
+    } else {
+      final fallback = _firstWritableFallback();
+      _usingFallback = true;
+      _fallbackReason = '配置目录不可写：${configDir.path}';
+      _activeFile = fallback == null
+          ? primary
+          : File('${fallback.path}${Platform.pathSeparator}config.json');
+      File? fbSource;
+      try {
+        if (await _activeFile!.exists()) fbSource = _activeFile;
+      } catch (_) {}
+      if (fbSource == null && await primary.exists()) fbSource = primary;
+      source = fbSource;
+      AppLogger.instance.warn(
+          'config', '配置目录不可写，设置将保存到：${_activeFile?.path ?? primary.path}');
+    }
+    _activeFile ??= primary;
     try {
-      if (await _file.exists()) {
+      if (source != null && await source.exists()) {
         final map =
-            jsonDecode(await _file.readAsString()) as Map<String, dynamic>;
+            jsonDecode(await source.readAsString()) as Map<String, dynamic>;
         // 仅当环境变量没提供 key 时才用配置文件里的
         if (store.apiKey.isEmpty) {
           final raw = (map['apiKey'] ?? '').toString();
@@ -194,6 +309,9 @@ class SettingsStore {
         // v4 新增字段：老配置没有这项时按"全中文"处理（保持老用户原有观感）
         store.forceChinese = map['forceChinese'] as bool? ?? true;
         store.language = (map['language'] ?? '').toString();
+        store.uiStyle = (map['uiStyle'] ?? 'onyx').toString() == 'classic'
+            ? 'classic'
+            : 'onyx';
         store.firstRunSelfCheckDone =
             map['firstRunSelfCheckDone'] as bool? ?? false;
         store.modeChosen = map['modeChosen'] as bool? ?? false;
@@ -225,9 +343,10 @@ class SettingsStore {
       if (_apiKeyFromEnvironment) {
         // 环境变量优先但不落盘；保存其他设置时保留现存密文。
         storedApiKey = '';
-        if (await _file.exists()) {
+        final currentFile = _activeFile ?? _file;
+        if (await currentFile.exists()) {
           try {
-            final current = jsonDecode(await _file.readAsString());
+            final current = jsonDecode(await currentFile.readAsString());
             if (current is Map<String, dynamic>) {
               storedApiKey = (current['apiKey'] ?? '').toString();
             }
@@ -243,30 +362,59 @@ class SettingsStore {
           return;
         }
       }
-      await configDir.create(recursive: true);
-      await _file.writeAsString(
-        jsonEncode({
-          'apiKey': storedApiKey,
-          'apiBaseUrl': apiBaseUrl,
-          'providerType': providerType,
-          'model': model,
-          'renderScriptPath': renderScriptPath,
-          'lastDir': lastDir,
-          'whiteBackground': whiteBackground,
-          'commandLevels': commandLevels,
-          'outputDir': outputDir,
-          'mode': mode,
-          'emitJson': emitJson,
-          'emitPng': emitPng,
-          'emitSvg': emitSvg,
-          'forceChinese': forceChinese,
-          'language': language,
-          'firstRunSelfCheckDone': firstRunSelfCheckDone,
-          'modeChosen': modeChosen,
-          'languageChosen': languageChosen,
-          'configVersion': configVersion,
-        }),
-      );
+      final payload = jsonEncode({
+        'apiKey': storedApiKey,
+        'apiBaseUrl': apiBaseUrl,
+        'providerType': providerType,
+        'model': model,
+        'renderScriptPath': renderScriptPath,
+        'lastDir': lastDir,
+        'whiteBackground': whiteBackground,
+        'commandLevels': commandLevels,
+        'outputDir': outputDir,
+        'mode': mode,
+        'emitJson': emitJson,
+        'emitPng': emitPng,
+        'emitSvg': emitSvg,
+        'forceChinese': forceChinese,
+        'language': language,
+        'uiStyle': uiStyle,
+        'firstRunSelfCheckDone': firstRunSelfCheckDone,
+        'modeChosen': modeChosen,
+        'languageChosen': languageChosen,
+        'configVersion': configVersion,
+      });
+      final target = _activeFile ?? _file;
+      try {
+        await target.parent.create(recursive: true);
+        await target.writeAsString(payload);
+        return;
+      } catch (e) {
+        // 低完整性/沙箱/受控环境下 %APPDATA% 不可写；改存到 exe 旁的可写
+        // 位置，至少让设置和“首次自检已完成”能持久化。
+        final fallback = _firstWritableFallback();
+        if (fallback != null &&
+            fallback.path.toLowerCase() != target.parent.path.toLowerCase()) {
+          final f =
+              File('${fallback.path}${Platform.pathSeparator}config.json');
+          try {
+            await f.parent.create(recursive: true);
+            await f.writeAsString(payload);
+            _activeFile = f;
+            _usingFallback = true;
+            _fallbackReason = '配置目录不可写：${target.parent.path}';
+            AppLogger.instance
+                .warn('config', '写入 ${target.path} 失败，已改存到 ${f.path}: $e');
+            return;
+          } catch (e2) {
+            AppLogger.instance
+                .warn('config', '写入 config.json 失败（设置将不会保存）: $e；备用位置也失败: $e2');
+            return;
+          }
+        }
+        AppLogger.instance.warn('config', '写入 config.json 失败（设置将不会保存）: $e');
+        return;
+      }
     } catch (e) {
       // 写失败不阻塞使用，但一定要记录：受控环境下 AppData 可能不可写，
       // 表现为"改了设置、重启又变回去"，没有这行日志根本查不出来。

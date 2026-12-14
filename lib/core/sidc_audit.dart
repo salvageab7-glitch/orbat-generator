@@ -66,7 +66,8 @@ class SidcAudit {
   static OrbatNode apply(OrbatNode root) => _fix(root);
 
   /// 审计 + 修正一步到位，同时返回清单供 UI 展示
-  static ({OrbatNode tree, List<AuditIssue> issues}) auditAndFix(OrbatNode root) {
+  static ({OrbatNode tree, List<AuditIssue> issues}) auditAndFix(
+      OrbatNode root) {
     final issues = run(root);
     if (issues.isEmpty) return (tree: root, issues: issues);
     return (tree: _fix(root), issues: issues);
@@ -76,7 +77,7 @@ class SidcAudit {
     final issue = _check(node, path);
     if (issue != null) out.add(issue);
     for (final c in node.children) {
-      _walk(c, '$path/${c.uniqueDesignation}', out);
+      _walk(c, '$path/${escapePathSeg(c.uniqueDesignation)}', out);
     }
   }
 
@@ -145,8 +146,7 @@ class SidcAudit {
     if (guess.entity != '000000' && guess.entity != code.entity) {
       // 装甲/坦克这类模型常给 121102（装甲机械化）或 121105（步战车），本地给 120500，
       // 名称里明确有"坦克/装甲"时以本地为准。
-      final strongName = RegExp(
-              r'坦克|装甲|反坦克|迫击炮|火箭炮|防空|高炮|工兵|通信|医疗|侦察|后勤|保障'
+      final strongName = RegExp(r'坦克|装甲|反坦克|迫击炮|火箭炮|防空|高炮|工兵|通信|医疗|侦察|后勤|保障'
               r'|tank|armou?red|anti-?tank|mortar|rocket|air ?defen[cs]e|engineer|signal|medical|recon')
           .hasMatch(name);
       if (strongName) {

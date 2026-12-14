@@ -59,8 +59,8 @@ NoteUsage measureNote(String note) {
       letters++;
     }
   }
-  return NoteUsage(cjk, letters,
-      cjk <= kNoteMaxCjk && letters <= kNoteMaxLetters);
+  return NoteUsage(
+      cjk, letters, cjk <= kNoteMaxCjk && letters <= kNoteMaxLetters);
 }
 
 /// 按硬上限裁剪注释：超汉字上限按字截断并补省略号；超字母上限按字母截断。

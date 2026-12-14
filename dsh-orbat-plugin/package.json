@@ -1,6 +1,6 @@
 {
   "name": "@local/orbat-agent",
-  "version": "0.3.7-beta",
+  "version": "0.3.9-beta",
   "description": "Validate ORBAT JSON and render PNG/SVG files for an AI agent.",
   "license": "MIT",
   "type": "module",
@@ -23,6 +23,11 @@
         "@deepseek-ai/dsh-client-locale"
       ]
     }
+  },
+  "scripts": {
+    "test": "node --test test/client.test.js test/orbat_cli.test.js test/node_runtime.test.js test/preferences.test.js",
+    "test:e2e": "node --test test/adapter_render_e2e.mjs",
+    "test:all": "node --test"
   },
   "files": [
     "index.js",
