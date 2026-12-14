@@ -931,7 +931,7 @@ Corps→军　Army→集团军　Army Group→方面军　Theater→战区
 （5-15 个关键单位，标清层级）
 </观察>
 <json>
-{"options":{"uniqueDesignation":"名称","additionalInformation":"注释","sidc":"30位"},"subOrganizations":[...],"commandLevels":"1"}
+{"options":{"uniqueDesignation":"名称","additionalInformation":"注释","sidc":"30位"},"subOrganizations":[...],"commandLevels":"3"}
 </json>
 <自检>
 节点核对：JSON M 个节点 / 方框 N 个

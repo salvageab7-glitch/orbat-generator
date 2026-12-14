@@ -551,6 +551,11 @@ const Map<String, String> _en = {
       'Text-only version, follows the UI language. The illustrated tutorial is in the doc file on the release page.',
   '复制全文': 'Copy all',
   '教程全文已复制到剪贴板': 'Tutorial copied to clipboard',
+  '兼容出图（线上）': 'Legacy render (online)',
+  '本地出图（海报风）：白底 PNG，含标题/梯队/图例/页脚；离线可用':
+      'Local render (poster): white-background PNG with title, echelons, legend and footer; works offline',
+  '开=白底 PNG；关=透明底（仅线上兼容出图生效）':
+      'On = white background; Off = transparent (legacy online render only)',
 };
 
 /// 模板 key 以 `{name}` 形式写在 _en 里，由 tf() 替换占位符。

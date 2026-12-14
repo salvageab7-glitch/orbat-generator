@@ -89,6 +89,9 @@ class SettingsStore {
   /// 启动时才会弹一次语言选择框。
   bool languageChosen;
 
+  /// 已经看过「使用引导」的版本号（如 `0.4.0-beta`）。与当前版本不一致 → 启动时弹一次。
+  String onboardedVersion;
+
   /// 配置文件的 schema 版本（0 表示老版本、还没打版本号）
   int configVersion;
 
@@ -112,6 +115,7 @@ class SettingsStore {
     this.firstRunSelfCheckDone = false,
     this.modeChosen = false,
     this.languageChosen = false,
+    this.onboardedVersion = '',
     this.configVersion = currentConfigVersion,
   }) : _apiKey = apiKey;
 
@@ -318,6 +322,7 @@ class SettingsStore {
         // 老配置里若已明确选过语言（非空），视为"已问过"，升级后不再弹窗
         store.languageChosen =
             map['languageChosen'] as bool? ?? store.language.isNotEmpty;
+        store.onboardedVersion = (map['onboardedVersion'] ?? '').toString();
         store.configVersion = (map['configVersion'] as num?)?.toInt() ?? 0;
 
         // schema 迁移：版本落后时在此补齐新字段默认值。
@@ -382,6 +387,7 @@ class SettingsStore {
         'firstRunSelfCheckDone': firstRunSelfCheckDone,
         'modeChosen': modeChosen,
         'languageChosen': languageChosen,
+        'onboardedVersion': onboardedVersion,
         'configVersion': configVersion,
       });
       final target = _activeFile ?? _file;

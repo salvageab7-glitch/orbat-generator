@@ -15,7 +15,7 @@ const MAX_STDOUT_BYTES = 24 * 1024 * 1024;
 const MAX_STDERR_BYTES = 256 * 1024;
 const MAX_RENDER_FILE_BYTES = 128 * 1024 * 1024;
 const SELF_CHECK_TREE = Object.freeze({
-  commandLevels: '1',
+  commandLevels: '3',
   options: {
     sidc: '130310002111000000000000000000',
     uniqueDesignation: 'Smoke Div',

@@ -57,6 +57,10 @@ class SelfCheckProgress {
 class SelfCheck {
   /// [renderScriptPath] 用户在设置里配置的渲染脚本路径
   /// [apiKey] 当前的 API Key（只判断是否为空，不发请求）
+  ///
+  /// [localFirst] 为 true 时跑「本地优先」自检：只恢复主路径（本地海报）需要的项，
+  /// 不查 Node/浏览器/渲染脚本/渲染站点（那些归 [runOnlineCompat]）。
+  /// [assetsCheck] / [layoutCheck] / [localSmoke] 由界面层注入（需要 Flutter 资源/渲染能力）。
   static Future<SelfCheckResult> run({
     String? renderScriptPath,
     String? apiKey,
@@ -66,6 +70,10 @@ class SelfCheck {
     int? mode,
     Future<CheckItem> Function()? androidSmoke,
     void Function(SelfCheckProgress progress)? onProgress,
+    bool localFirst = false,
+    Future<CheckItem> Function()? assetsCheck,
+    Future<CheckItem> Function()? layoutCheck,
+    Future<CheckItem> Function()? localSmoke,
   }) async {
     final items = <CheckItem>[];
     final int total = smokeRender ? 10 : 9;
@@ -77,6 +85,19 @@ class SelfCheck {
     report(tr('准备'));
     final log = AppLogger.instance;
     log.section('环境自检');
+    if (localFirst) {
+      return _runLocalFirst(
+        apiKey: apiKey,
+        apiBaseUrl: apiBaseUrl,
+        smokeRender: smokeRender,
+        outputDir: outputDir,
+        mode: mode,
+        assetsCheck: assetsCheck,
+        layoutCheck: layoutCheck,
+        localSmoke: localSmoke,
+        onProgress: onProgress,
+      );
+    }
     // 安卓端：出图走内置 WebView 线上渲染，Node/浏览器/渲染脚本三项均不适用
     final isAndroid = Platform.isAndroid;
     String? nodePath; // Windows 分支填充，冒烟用
@@ -296,6 +317,238 @@ class SelfCheck {
     return SelfCheckResult(items);
   }
 
+  // ---------- 本地优先自检（桌面/安卓界面默认） ----------
+
+  static Future<SelfCheckResult> _runLocalFirst({
+    String? apiKey,
+    String? apiBaseUrl,
+    bool smokeRender = false,
+    String? outputDir,
+    int? mode,
+    Future<CheckItem> Function()? assetsCheck,
+    Future<CheckItem> Function()? layoutCheck,
+    Future<CheckItem> Function()? localSmoke,
+    void Function(SelfCheckProgress progress)? onProgress,
+  }) async {
+    final items = <CheckItem>[];
+    final isAndroid = Platform.isAndroid;
+    final bool doSmoke = smokeRender && localSmoke != null;
+    final int total = 5 +
+        (assetsCheck != null ? 1 : 0) +
+        (layoutCheck != null ? 1 : 0) +
+        (doSmoke ? 1 : 0);
+    void report(String label) => onProgress?.call(SelfCheckProgress(
+          completed: items.length,
+          total: total,
+          label: label,
+        ));
+    final log = AppLogger.instance;
+
+    report(tr('检查 API Key'));
+    final key = apiKey?.trim() ?? '';
+    final keyOptional = mode == 2 || isAndroid && mode == null;
+    items.add(CheckItem(
+      name: tr('API Key'),
+      ok: key.isNotEmpty,
+      optional: keyOptional,
+      detail: key.isEmpty
+          ? (keyOptional ? '未配置（当前模式不需要）' : '未配置')
+          : AppLogger.keyFingerprint(key),
+      fix: key.isEmpty && !keyOptional ? '在设置里填入 API Key' : null,
+    ));
+
+    report(tr('检查工作目录'));
+    final writable =
+        log.logDirPath != null && log.snapshotDirPath != null;
+    items.add(CheckItem(
+      name: tr('工作目录'),
+      ok: writable,
+      detail: writable ? tr('日志/快照目录可写') : tr('日志系统未初始化'),
+      fix: writable ? null : '检查磁盘权限，或以管理员身份运行一次',
+    ));
+
+    report(tr('检查运行环境'));
+    items.add(checkRuntimeEnvironment(isAndroid: isAndroid));
+
+    report(tr('检查输出目录'));
+    if (isAndroid) {
+      final target = (outputDir ?? '').trim().isEmpty
+          ? Directory.systemTemp.path
+          : outputDir!.trim();
+      var outOk = true;
+      var outDetail = target;
+      try {
+        final d = Directory(target);
+        if (!d.existsSync()) d.createSync(recursive: true);
+        final probe = File('${d.path}${Platform.pathSeparator}.write_probe');
+        probe.writeAsStringSync('ok');
+        probe.deleteSync();
+        outDetail = tr('产物输出目录可写');
+      } catch (_) {
+        outOk = false;
+        outDetail = '$target（不可写）';
+      }
+      items.add(CheckItem(
+        name: tr('输出目录可写'),
+        ok: outOk,
+        detail: outDetail,
+        fix: outOk ? null : '在设置里更换输出目录，或清理存储空间后重试',
+      ));
+    } else {
+      var cwdOk = true;
+      String cwdDetail = Directory.current.path;
+      try {
+        final probe = File(
+            '${Directory.current.path}${Platform.pathSeparator}.write_probe');
+        probe.writeAsStringSync('ok');
+        probe.deleteSync();
+      } catch (_) {
+        cwdOk = false;
+        cwdDetail = '${Directory.current.path}（不可写）';
+      }
+      items.add(CheckItem(
+        name: tr('当前目录可写'),
+        ok: cwdOk,
+        detail: cwdDetail,
+        fix: cwdOk ? null : '出图会写到这里，请换一个有写权限的位置',
+      ));
+    }
+
+    report(tr('检查网络'));
+    final Uri? apiUri = Uri.tryParse((apiBaseUrl ?? '').trim());
+    final String apiHost =
+        (apiUri?.host.isNotEmpty ?? false) ? apiUri!.host : 'api.deepseek.com';
+    final int apiPort = apiUri?.hasPort == true
+        ? apiUri!.port
+        : (apiUri?.scheme == 'http' ? 80 : 443);
+    final dsOk = await _tcpReachable(apiHost, apiPort);
+    items.add(CheckItem(
+      name: tr('AI 接口连通'),
+      ok: dsOk,
+      optional: true,
+      detail: dsOk ? '$apiHost:$apiPort 可达' : '连接超时或被拦截',
+      fix: dsOk ? null : '识图需要联网访问 $apiHost',
+    ));
+
+    if (assetsCheck != null) {
+      report(tr('检查军标素材'));
+      items.add(await assetsCheck());
+    }
+    if (layoutCheck != null) {
+      report(tr('检查海报布局'));
+      items.add(await layoutCheck());
+    }
+    if (doSmoke) {
+      report(tr('本地出图冒烟'));
+      items.add(await localSmoke());
+    }
+    report(tr('完成'));
+
+    for (final i in items) {
+      log.info(
+          'selfcheck',
+          '${i.level.toUpperCase()} ${i.name}: ${i.detail}${i.fix != null ? " | 建议: ${i.fix}" : ""}');
+    }
+    return SelfCheckResult(items);
+  }
+
+  /// 「线上兼容环境检查」：仅检查线上 spatialillusions 出图所需依赖，
+  /// 与本地主路径无关，也不影响自检结论；在「⋯」菜单里单独触发。
+  static Future<SelfCheckResult> runOnlineCompat({
+    String? renderScriptPath,
+    void Function(SelfCheckProgress progress)? onProgress,
+  }) async {
+    final items = <CheckItem>[];
+    const int total = 4;
+    void report(String label) => onProgress?.call(SelfCheckProgress(
+          completed: items.length,
+          total: total,
+          label: label,
+        ));
+    final log = AppLogger.instance;
+    log.section('线上兼容环境检查');
+
+    report(tr('检查 Node.js'));
+    final nodePath = _findNode();
+    if (nodePath == null) {
+      items.add(CheckItem(
+        name: tr('Node.js'),
+        ok: false,
+        detail: tr('未找到'),
+        fix: tr('安装 Node.js 24 或更高版本（仅线上兼容出图需要）'),
+      ));
+    } else {
+      try {
+        final r = await Process.run(nodePath, ['-v']);
+        final ver = r.stdout.toString().trim();
+        final major =
+            int.tryParse(ver.replaceAll('v', '').split('.').first) ?? 0;
+        items.add(CheckItem(
+          name: tr('Node.js'),
+          ok: major >= 24,
+          detail: '$ver  ($nodePath)',
+          fix: major >= 24
+              ? null
+              : '线上兼容出图要求 Node.js ≥ 24，当前 $ver',
+        ));
+      } catch (e) {
+        items.add(CheckItem(
+          name: tr('Node.js'),
+          ok: false,
+          detail: '无法执行: $e',
+          fix: tr('检查 Node.js 安装是否完整'),
+        ));
+      }
+    }
+
+    report(tr('检查浏览器'));
+    final browsers = _findBrowsers();
+    items.add(CheckItem(
+      name: tr('浏览器（出图用）'),
+      ok: browsers.isNotEmpty,
+      detail: browsers.isEmpty ? '未找到 Chrome / Edge' : browsers.join('、'),
+      fix: browsers.isEmpty ? '线上兼容出图需要 Chrome 或 Edge，请安装其一' : null,
+    ));
+
+    report(tr('检查渲染脚本'));
+    final script = renderScriptPath?.trim();
+    if (script == null || script.isEmpty) {
+      final bundled = _bundledScript();
+      items.add(CheckItem(
+        name: tr('渲染脚本'),
+        ok: bundled != null,
+        detail: bundled != null ? '使用内置: $bundled' : '设置里未指定，且未找到内置脚本',
+        fix: bundled != null ? null : '在设置中指定 render_orbat.js 的路径',
+      ));
+    } else {
+      final f = File(script);
+      items.add(CheckItem(
+        name: tr('渲染脚本'),
+        ok: f.existsSync(),
+        detail: script,
+        fix: f.existsSync() ? null : '该路径下找不到文件，请重新指定',
+      ));
+    }
+
+    report(tr('检查渲染站点'));
+    final saOk = await _tcpReachable('spatialillusions.com', 443);
+    items.add(CheckItem(
+      name: tr('渲染站点连通'),
+      ok: saOk,
+      optional: true,
+      detail: saOk ? 'spatialillusions.com:443 可达' : '连接超时或被拦截',
+      fix: saOk ? null : '线上兼容出图需要联网访问 spatialillusions.com',
+    ));
+    report(tr('完成'));
+
+    for (final i in items) {
+      log.info(
+          'selfcheck',
+          '${i.level.toUpperCase()} ${i.name}: ${i.detail}${i.fix != null ? " | 建议: ${i.fix}" : ""}');
+    }
+    return SelfCheckResult(items);
+  }
+
   // ---------- 工具 ----------
 
   /// 运行环境检查：配置目录 / 临时目录是否可写。
@@ -429,7 +682,7 @@ class SelfCheck {
         node('1st Bn', '130310001612110000000000000000'),
         node('Arty Coy', '130310001513030000000000000000'),
       ]);
-      smokeMap['commandLevels'] = '1';
+      smokeMap['commandLevels'] = '3';
       final smokeJson = const JsonEncoder.withIndent('  ').convert(smokeMap);
       File(jsonPath).writeAsStringSync(smokeJson);
 

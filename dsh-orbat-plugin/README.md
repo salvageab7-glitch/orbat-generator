@@ -30,6 +30,10 @@ The DSH subprocess adapter starts the fixed validation CLI and Node renderer dir
 
 The tool output is bounded: at most 50 validation issues are returned, with `issueCount` and `issuesTruncated` indicating whether more exist. Validation uses the CLI's single-JSON stdout protocol; the render tool verifies the expected PNG/SVG files after the bundled renderer exits.
 
+## Sample JSON
+
+`samples/1981-苏联-海军步兵旅-可信度A.json` is a 55-node reference ORBAT (confidence A). Use it to exercise `orbat_validate_json` / `orbat_render_json` without asking the user for a file. The desktop app releases the same sample into `<app folder>\编制JSON\`.
+
 ## Android trigger and status (mode 3)
 
 **Default path:** open `orbat_core` with mode 3 selected and storage access granted. The app scans `Download/orbat_inbox` automatically; no ADB or Shizuku is required.
@@ -108,6 +112,10 @@ DSH 子进程适配器通过固定 argv 分别启动校验 CLI 和 Node renderer
 `success=true` 只表示工具调用完成；是否出图必须读 `rendered` 与 `outcome`。红牌返回 `rendered=false, outcome="validation_failed", shouldPresent=false`；成功出图返回 `outcome="rendered"` 和实际目录 `outputDirectoryResolved`。
 
 设置页未配置输出目录时显示“跟随当前会话工作区/编制插件产物仓库”，不再把旧版 Documents 当作实际默认。设置页 HTTP 自检没有会话工作区，需在设置里填写“自检临时目录”，或让 Agent 在会话工作区运行 `orbat_workflow_self_check`。
+
+## 内置示例
+
+`samples/1981-苏联-海军步兵旅-可信度A.json` 是一份 55 节点的参考编制（可信度 A），可直接用来实测 `orbat_validate_json` / `orbat_render_json`，无需用户先提供文件。桌面版会把同一份示例释放到「软件目录\编制JSON\」。
 
 ## 本地安装
 

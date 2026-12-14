@@ -109,3 +109,28 @@ bool ensureDirExists(String path) {
     return false;
   }
 }
+
+// ---------- 内置示例 JSON ----------
+
+/// 示例文件名（随包发布，桌面安装器/启动时释放）。
+const String kSampleFileName = '1981-苏联-海军步兵旅-可信度A.json';
+
+/// 桌面端示例目录名：exe 同级「编制JSON」。
+const String kSampleDirName = '编制JSON';
+
+/// 安卓公共 Download 下的示例目录。
+const String kAndroidSampleDir = '/storage/emulated/0/Download/orbat_samples';
+
+/// 桌面端示例目录（exe 同级）。安卓请用 [kAndroidSampleDir]。
+String get desktopSampleDir =>
+    '$appDirPath${Platform.pathSeparator}$kSampleDirName';
+
+/// 「打开编制 JSON」的初始目录：示例目录存在就打开它，否则返回 null（系统默认）。
+String? get samplePickerInitialDir {
+  if (Platform.isAndroid) return null;
+  try {
+    final d = desktopSampleDir;
+    if (Directory(d).existsSync()) return d;
+  } catch (_) {}
+  return null;
+}

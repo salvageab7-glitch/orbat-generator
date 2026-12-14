@@ -1,0 +1,669 @@
+{
+  "options": {
+    "additionalInformation": "平时编制·1979指令改编",
+    "dashed": false,
+    "outline": false,
+    "plain-text-mode": false,
+    "showMapLabels": true,
+    "sidc": "130310001812100060000000000000",
+    "uniqueDesignation": "苏联海军步兵旅"
+  },
+  "subOrganizations": [
+    {
+      "options": {
+        "additionalInformation": "",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001511000000000000000000",
+        "uniqueDesignation": "旅部及旅部连"
+      },
+      "subOrganizations": []
+    },
+    {
+      "options": {
+        "additionalInformation": "海军陆战营",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001612110400060100000000",
+        "uniqueDesignation": "第1海军陆战营"
+      },
+      "subOrganizations": [
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001511000000000000000000",
+            "uniqueDesignation": "营部"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第1海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第2海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第3海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第4海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "自动榴弹发射器排",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001412110400060100000000",
+            "uniqueDesignation": "АГС排"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "反坦克导弹排",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001412040000000000000000",
+            "uniqueDesignation": "ПТРК排"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "2С9自行迫击炮×6",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001413080014040100000000",
+            "uniqueDesignation": "迫击炮排"
+          },
+          "subOrganizations": []
+        }
+      ]
+    },
+    {
+      "options": {
+        "additionalInformation": "海军陆战营",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001612110400060100000000",
+        "uniqueDesignation": "第2海军陆战营"
+      },
+      "subOrganizations": [
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001511000000000000000000",
+            "uniqueDesignation": "营部"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第1海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第2海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第3海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第4海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "自动榴弹发射器排",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001412110400060100000000",
+            "uniqueDesignation": "АГС排"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "反坦克导弹排",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001412040000000000000000",
+            "uniqueDesignation": "ПТРК排"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "2С9自行迫击炮×6",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001413080014040100000000",
+            "uniqueDesignation": "迫击炮排"
+          },
+          "subOrganizations": []
+        }
+      ]
+    },
+    {
+      "options": {
+        "additionalInformation": "海军陆战营",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001612110400060100000000",
+        "uniqueDesignation": "第3海军陆战营"
+      },
+      "subOrganizations": [
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001511000000000000000000",
+            "uniqueDesignation": "营部"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第1海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第2海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第3海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512110400060100000000",
+            "uniqueDesignation": "第4海军陆战连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "自动榴弹发射器排",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001412110400060100000000",
+            "uniqueDesignation": "АГС排"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "反坦克导弹排",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001412040000000000000000",
+            "uniqueDesignation": "ПТРК排"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "2С9自行迫击炮×6",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001413080014040100000000",
+            "uniqueDesignation": "迫击炮排"
+          },
+          "subOrganizations": []
+        }
+      ]
+    },
+    {
+      "options": {
+        "additionalInformation": "坦克营",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001612050000040100000000",
+        "uniqueDesignation": "坦克营"
+      },
+      "subOrganizations": [
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001511000000000000000000",
+            "uniqueDesignation": "营部"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "ПТ-76Б",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512050000040100000000",
+            "uniqueDesignation": "第1ПТ-76Б坦克连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "ПТ-76Б",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512050000040100000000",
+            "uniqueDesignation": "第2ПТ-76Б坦克连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "Т-55А",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512050000040100000000",
+            "uniqueDesignation": "第3Т-55А坦克连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "Т-55А",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512050000040100000000",
+            "uniqueDesignation": "第4Т-55А坦克连"
+          },
+          "subOrganizations": []
+        }
+      ]
+    },
+    {
+      "options": {
+        "additionalInformation": "18门2С1自行火炮",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001613030000040100000000",
+        "uniqueDesignation": "炮兵营"
+      },
+      "subOrganizations": [
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001511000000000000000000",
+            "uniqueDesignation": "营部"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "2С1自行火炮",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001513030000040100000000",
+            "uniqueDesignation": "第1炮兵连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "2С1自行火炮",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001513030000040100000000",
+            "uniqueDesignation": "第2炮兵连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "2С1自行火炮",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001513030000040100000000",
+            "uniqueDesignation": "第3炮兵连"
+          },
+          "subOrganizations": []
+        }
+      ]
+    },
+    {
+      "options": {
+        "additionalInformation": "18部Град-1火箭炮",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001613030041040100000000",
+        "uniqueDesignation": "火箭炮兵营"
+      },
+      "subOrganizations": [
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001511000000000000000000",
+            "uniqueDesignation": "营部"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "Град-1×6",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001513030041040100000000",
+            "uniqueDesignation": "第1火箭炮兵连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "Град-1×6",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001513030041040100000000",
+            "uniqueDesignation": "第2火箭炮兵连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "Град-1×6",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001513030041040100000000",
+            "uniqueDesignation": "第3火箭炮兵连"
+          },
+          "subOrganizations": []
+        }
+      ]
+    },
+    {
+      "options": {
+        "additionalInformation": "МТ-12/9К148",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001612040000000000000000",
+        "uniqueDesignation": "反坦克营"
+      },
+      "subOrganizations": [
+        {
+          "options": {
+            "additionalInformation": "",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001511000000000000000000",
+            "uniqueDesignation": "营部"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "100mm МТ-12炮",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512040000000000000000",
+            "uniqueDesignation": "第1МТ-12炮连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "100mm МТ-12炮",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512040000000000000000",
+            "uniqueDesignation": "第2МТ-12炮连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "9К148 Конкурс-С",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512040000000000000000",
+            "uniqueDesignation": "第1反坦克导弹连"
+          },
+          "subOrganizations": []
+        },
+        {
+          "options": {
+            "additionalInformation": "9К148 Конкурс-С",
+            "dashed": false,
+            "outline": false,
+            "plain-text-mode": false,
+            "showMapLabels": true,
+            "sidc": "130310001512040000000000000000",
+            "uniqueDesignation": "第2反坦克导弹连"
+          },
+          "subOrganizations": []
+        }
+      ]
+    },
+    {
+      "options": {
+        "additionalInformation": "6门ЗСУ-23-4自行高炮",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001513010100000000000000",
+        "uniqueDesignation": "防空连"
+      },
+      "subOrganizations": []
+    },
+    {
+      "options": {
+        "additionalInformation": "16辆БТР-60ПБ",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001512130000060100000000",
+        "uniqueDesignation": "侦察连"
+      },
+      "subOrganizations": []
+    },
+    {
+      "options": {
+        "additionalInformation": "",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001514070000000000000000",
+        "uniqueDesignation": "工兵连"
+      },
+      "subOrganizations": []
+    },
+    {
+      "options": {
+        "additionalInformation": "保障分队",
+        "dashed": false,
+        "outline": false,
+        "plain-text-mode": false,
+        "showMapLabels": true,
+        "sidc": "130310001616360000000000000000",
+        "uniqueDesignation": "保障分队"
+      },
+      "subOrganizations": []
+    }
+  ],
+  "commandLevels": "1"
+}

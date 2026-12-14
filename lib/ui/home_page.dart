@@ -251,6 +251,8 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     if (widget.settings.uiStyle == 'onyx') _mobilePane = 3;
+    // 内置示例：桌面释放到 exe 同级「编制JSON」，安卓释放到 Download/orbat_samples。
+    unawaited(_ensureBundledSample());
     // 安卓端：出图走 WebView 线上渲染（方案 A）。注册到 pipeline 静态 hook，
     // 之后所有 pipeline.render() 调用（含自检冒烟）都会自动分流到这里。
     if (Platform.isAndroid) {
@@ -405,9 +407,10 @@ class _HomePageState extends State<HomePage> {
     final hasCliTask = (widget.initialImagePath ?? '').isNotEmpty ||
         (widget.initialJsonPath ?? '').isNotEmpty;
     if (!hasCliTask &&
-        (!widget.settings.languageChosen || !widget.settings.modeChosen)) {
-      // 首次启动：先问语言，再问模式。语言必须先问——模式对话框里的文案
-      // 都是按当前界面语言渲染的，语言定早了才不会出现"中英跳变"。
+        (!widget.settings.languageChosen ||
+            !widget.settings.modeChosen ||
+            widget.settings.onboardedVersion != kAppVersion)) {
+      // 首次启动 / 升级到新版本：语言 → 模式 → 3 页使用引导（每版本一次）。
       Timer(const Duration(milliseconds: 400), _firstRunFlow);
     } else {
       if (!hasCliTask &&
@@ -443,6 +446,11 @@ class _HomePageState extends State<HomePage> {
     if (!widget.settings.languageChosen) {
       await _showLanguageChooser();
       if (!mounted) return;
+    }
+    // 每版本一次：3 页使用引导（第 1 页先问模式）。
+    if (widget.settings.onboardedVersion != kAppVersion) {
+      await _showOnboarding();
+      return;
     }
     if (!widget.settings.modeChosen) {
       // 模式对话框内部会按分支接上 Key 引导 / 模式三说明 / 自检
@@ -609,6 +617,135 @@ class _HomePageState extends State<HomePage> {
       if (mounted) await _explainAgentMode();
     } else if (widget.settings.apiKey.trim().isEmpty) {
       if (mounted) await _showApiKeyGuide();
+    }
+    if (!widget.settings.firstRunSelfCheckDone && mounted) {
+      await _runSelfCheck(markFirstRun: true);
+    }
+  }
+
+  /// 使用引导（3 页）：① 选模式 ② 本地出图与示例 ③ 自检与切换。
+  ///
+  /// 每版本弹一次（`settings.onboardedVersion`）；设置里可重新发起（replay=true 不再续接 Key/自检）。
+  Future<void> _showOnboarding({bool replay = false}) async {
+    if (!mounted) return;
+    int page = 0;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx2, setD) {
+          final theme = Theme.of(ctx2);
+          final String sampleDir =
+              Platform.isAndroid ? kAndroidSampleDir : desktopSampleDir;
+          Widget bullet(String text) => Padding(
+                padding: const EdgeInsets.only(bottom: 9),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 7, right: 9),
+                      child: Icon(Icons.circle,
+                          size: 6, color: theme.colorScheme.primary),
+                    ),
+                    Expanded(
+                      child: Text(text, style: const TextStyle(fontSize: 13)),
+                    ),
+                  ],
+                ),
+              );
+          const List<String> titles = [
+            '欢迎使用（1/3）· 选择模式',
+            '欢迎使用（2/3）· 本地出图与示例',
+            '欢迎使用（3/3）· 自检与切换',
+          ];
+          return AlertDialog(
+            title: Text(tr(titles[page])),
+            content: SizedBox(
+              width: _dialogW(640),
+              child: SingleChildScrollView(
+                child: page == 0
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            tr('先确认你准备怎么用（之后可随时在设置里切换）：'),
+                            style: TextStyle(
+                                fontSize: 12, color: theme.hintColor),
+                          ),
+                          const SizedBox(height: 10),
+                          _modeOption(ctx2, setD, 0, tr('识图生成（模式一）'),
+                              tr('在本软件界面里识图、校验、出图。需要 API Key。')),
+                          if (!Platform.isAndroid)
+                            _modeOption(ctx2, setD, 1, tr('命令行（模式二）'),
+                                tr('软件里配 Key，命令行 orbat-cli 供脚本 / Agent 调用。需要 API Key。'))
+                          else
+                            _modeOption(ctx2, setD, 1, tr('命令行（模式二，安卓暂不支持）'),
+                                tr('CLI 依赖桌面环境。请选模式一或模式三。')),
+                          _modeOption(ctx2, setD, 2, tr('Agent 交接（模式三）'),
+                              tr('用 orbat-cli prompts 导出提示词交给外部 Agent 识图；本软件不配 Key。')),
+                        ],
+                      )
+                    : page == 1
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              bullet(tr('顶栏「出图」= 本地海报风 PNG：白底，含标题/梯队/图例/页脚；离线可用，不需要 Node.js、Chrome 或网络。')),
+                              bullet(tr('线上兼容出图收在右上角「⋯」菜单，默认不跑；需要时再点。')),
+                              bullet(tf('示例编制已放在：{p}', {'p': sampleDir})),
+                              bullet(tr('点「打开编制 JSON」会默认打开这个文件夹，可直接选示例《1981 苏联海军步兵旅》试用。')),
+                              bullet(tr('想用别的档案，把 JSON 放进该文件夹即可。')),
+                            ],
+                          )
+                        : Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              bullet(tr('顶栏盾牌 = 环境自检：本地优先检查军标素材、海报布局，并真渲染一张小图验证出图链路。')),
+                              bullet(tr('模式一/二识图需要 API Key；模式三由外部 Agent 识图，不需要 Key。')),
+                              bullet(tr('右上角齿轮 → 设置：可随时切换模式/语言/commandLevels，也能「重新查看使用引导」。')),
+                              bullet(tr('出图失败先看下方「运行日志」，再跑一次环境自检。')),
+                            ],
+                          ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx2).pop(),
+                child: Text(tr('跳过')),
+              ),
+              if (page > 0)
+                TextButton(
+                  onPressed: () => setD(() => page -= 1),
+                  child: Text(tr('上一步')),
+                ),
+              FilledButton(
+                onPressed: () {
+                  if (page < 2) {
+                    setD(() => page += 1);
+                  } else {
+                    Navigator.of(ctx2).pop();
+                  }
+                },
+                child: Text(page < 2 ? tr('下一步') : tr('开始使用')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    widget.settings.modeChosen = true;
+    widget.settings.onboardedVersion = kAppVersion;
+    setState(() {});
+    await widget.settings.save();
+    AppLogger.instance.info(
+      'ui',
+      '使用引导完成: v=$kAppVersion replay=$replay mode=${widget.settings.mode}',
+    );
+    if (replay || !mounted) return;
+    if (widget.settings.mode != 2 && widget.settings.apiKey.trim().isEmpty) {
+      await _showApiKeyGuide();
     }
     if (!widget.settings.firstRunSelfCheckDone && mounted) {
       await _runSelfCheck(markFirstRun: true);
@@ -798,11 +935,30 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  /// 释放随包示例到用户可访问的目录（已存在则跳过）：
+  /// 桌面 → exe 同级 `编制JSON\`；安卓 → `Download/orbat_samples/`。
+  Future<void> _ensureBundledSample() async {
+    try {
+      final String raw =
+          await rootBundle.loadString('assets/samples/$kSampleFileName');
+      final String dir = Platform.isAndroid ? kAndroidSampleDir : desktopSampleDir;
+      final File f = File('$dir${Platform.pathSeparator}$kSampleFileName');
+      if (await f.exists()) return;
+      await Directory(dir).create(recursive: true);
+      await f.writeAsString(raw, flush: true);
+      AppLogger.instance.info('app', '内置示例已释放: ${f.path}');
+    } catch (e) {
+      AppLogger.instance.warn('app', '释放内置示例失败: $e');
+    }
+  }
+
   Future<void> _openJson() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['json'],
       dialogTitle: '打开编制 JSON',
+      // 桌面：默认打开内置示例目录，用户删了示例也不影响（目录不存在则走系统默认）。
+      initialDirectory: samplePickerInitialDir,
     );
     if (result == null || result.files.isEmpty) return;
     final path = result.files.single.path;
@@ -968,74 +1124,138 @@ class _HomePageState extends State<HomePage> {
       _snack(tr('还没有可出图的编制数据'));
       return;
     }
-    setState(() => _busy = true);
-    OverlayEntry? entry;
-    BuildContext? dialogCtx;
+    setState(() {
+      _busy = true;
+      _step = 2;
+      _renderStageName = '本地出图';
+      _renderProgress = 0.15;
+      _renderElapsed = Duration.zero;
+    });
+    _appendLog('本地出图开始（海报风，2× 白底）…');
     try {
-      // 预热军标，避免截图时图片还没解码。
-      for (final String asset in kBattleOrderSymbolAssets.values) {
-        await precacheImage(AssetImage(asset), context);
+      final cap = await _capturePosterPng(tree);
+      final String base = _defaultOutputBase();
+      // 与线上模式对齐：勾了 JSON 就一起落盘（编辑页内容为准）。
+      if (widget.settings.emitJson) {
+        final String jsonPath = '$base.json';
+        await File(jsonPath).writeAsString(
+          _jsonText.isNotEmpty ? _jsonText : normalizeTreeJson(tree),
+        );
+        _appendLog('JSON 已保存：$jsonPath');
       }
-      // 先算出海报自然尺寸，再按视口等比缩小到一个能完整绘制的框里；
-      // 截图时用更高的 pixelRatio 补回分辨率（等价于 2× 自然尺寸）。
-      final Size content = posterContentSize(tree, hqName: _structureHq);
-      const double maxW = 1400;
-      const double maxH = 900;
-      final double s = math.min(
-        1.0,
-        math.min(maxW / content.width, maxH / content.height),
-      );
-      final double boxW = content.width * s;
-      final double boxH = content.height * s;
-      final GlobalKey key = GlobalKey();
-      entry = OverlayEntry(
-        builder: (_) => Positioned(
-          left: 0,
-          top: 0,
-          child: RepaintBoundary(
-            key: key,
-            child: SizedBox(
-              width: boxW,
-              height: boxH,
-              child: FittedBox(
-                fit: BoxFit.contain,
-                alignment: Alignment.topLeft,
-                child: SizedBox(
-                  width: content.width,
-                  height: content.height,
-                  child: Material(
-                    color: Colors.white,
-                    child: PosterExportView(root: tree, hqName: _structureHq),
-                  ),
+      final String path = '$base.png';
+      await File(path).writeAsBytes(cap.bytes);
+      if (mounted) {
+        setState(() {
+          _pngPath = path;
+          // 本地海报只产 PNG；SVG 是线上兼容模式才有的产物。
+          _svgPath = null;
+          _dirty = false;
+          _step = 2;
+          _renderProgress = 1.0;
+          _renderStageName = '完成';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 12),
+            content: Text('已保存：$path'),
+            action: SnackBarAction(
+              label: tr('打开文件夹'),
+              onPressed: _openArchiveDir,
+            ),
+          ),
+        );
+      }
+      _appendLog('本地出图 PNG：$path（${cap.width}×${cap.height}）');
+    } catch (e) {
+      if (mounted) {
+        setState(() => _renderStageName = '失败');
+      }
+      _appendLog('出图失败：$e');
+      _snack('海报出图失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 本地海报渲染核心：算尺寸 → 离屏 Overlay 绘制 → 截图 PNG（2×，白底）。
+  ///
+  /// 主出图与自检冒烟共用；只做渲染不落盘，由调用方决定写文件还是校验。
+  Future<({Uint8List bytes, int width, int height})> _capturePosterPng(
+    OrbatNode tree, {
+    bool withDialog = true,
+  }) async {
+    // 预热军标，避免截图时图片还没解码。
+    for (final String asset in kBattleOrderSymbolAssets.values) {
+      await precacheImage(AssetImage(asset), context);
+    }
+    // 先算出海报自然尺寸，再按视口等比缩小到一个能完整绘制的框里；
+    // 截图时用更高的 pixelRatio 补回分辨率（等价于 2× 自然尺寸）。
+    final Size content = posterContentSize(tree, hqName: _structureHq);
+    const double maxW = 1400;
+    const double maxH = 900;
+    final double s = math.min(
+      1.0,
+      math.min(maxW / content.width, maxH / content.height),
+    );
+    final double boxW = content.width * s;
+    final double boxH = content.height * s;
+    final GlobalKey key = GlobalKey();
+    final OverlayEntry entry = OverlayEntry(
+      builder: (_) => Positioned(
+        left: 0,
+        top: 0,
+        child: RepaintBoundary(
+          key: key,
+          child: SizedBox(
+            width: boxW,
+            height: boxH,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: content.width,
+                height: content.height,
+                child: Material(
+                  color: Colors.white,
+                  child: PosterExportView(root: tree, hqName: _structureHq),
                 ),
               ),
             ),
           ),
         ),
-      );
-      Overlay.of(context, rootOverlay: true).insert(entry);
-      unawaited(showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (BuildContext c) {
-          dialogCtx = c;
-          return AlertDialog(
-            content: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2.4),
-                ),
-                const SizedBox(width: 14),
-                Text(tr('正在渲染海报…')),
-              ],
-            ),
-          );
-        },
-      ));
-      await Future<void>.delayed(const Duration(milliseconds: 600));
+      ),
+    );
+    Overlay.of(context, rootOverlay: true).insert(entry);
+    BuildContext? dialogCtx;
+    try {
+      if (withDialog) {
+        unawaited(showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (BuildContext c) {
+            dialogCtx = c;
+            return AlertDialog(
+              content: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2.4),
+                  ),
+                  const SizedBox(width: 14),
+                  Text(tr('正在渲染海报…')),
+                ],
+              ),
+            );
+          },
+        ));
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+      } else {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
       final RenderRepaintBoundary? boundary =
           key.currentContext?.findRenderObject() as RenderRepaintBoundary?;
       if (boundary == null) throw StateError('布局未完成');
@@ -1048,36 +1268,15 @@ class _HomePageState extends State<HomePage> {
       final ui.Image image = await boundary.toImage(pixelRatio: ratio);
       final ByteData? data =
           await image.toByteData(format: ui.ImageByteFormat.png);
-      final String path = '${_defaultOutputBase()}_poster.png';
-      await File(path).writeAsBytes(data!.buffer.asUint8List());
+      final int outW = (sz.width * ratio).round();
+      final int outH = (sz.height * ratio).round();
       image.dispose();
-      if (mounted) {
-        setState(() {
-          _pngPath = path;
-          _dirty = false;
-          _step = 2;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 12),
-            content: Text('海报已保存：$path'),
-            action: SnackBarAction(
-              label: tr('打开文件夹'),
-              onPressed: _openArchiveDir,
-            ),
-          ),
-        );
-      }
-      _appendLog('海报风 PNG：$path'
-          '（${(sz.width * ratio).round()}×${(sz.height * ratio).round()}）');
-    } catch (e) {
-      _snack('海报出图失败：$e');
+      if (data == null) throw StateError('PNG 编码为空');
+      return (bytes: data.buffer.asUint8List(), width: outW, height: outH);
     } finally {
-      entry?.remove();
+      entry.remove();
       final BuildContext? c = dialogCtx;
       if (c != null && c.mounted) Navigator.of(c).pop();
-      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -1125,12 +1324,14 @@ class _HomePageState extends State<HomePage> {
     );
 
     try {
-      final base = _defaultOutputBase();
+      // 线上兼容出图：文件名加 -online，避免和本地主产物互相覆盖。
+      final jsonBase = _defaultOutputBase();
+      final base = _defaultOutputBase(suffix: '-online');
       final settings = widget.settings;
       // 产物开关：JSON 单独落盘（编辑页内容为准）
       String? savedJson;
       if (settings.emitJson) {
-        final jsonPath = '$base.json';
+        final jsonPath = '$jsonBase.json';
         await File(jsonPath).writeAsString(
           _jsonText.isNotEmpty ? _jsonText : normalizeTreeJson(tree),
         );
@@ -1223,12 +1424,12 @@ class _HomePageState extends State<HomePage> {
 
   /// 输出基名（不含扩展名）。目录由 [outputDir] 决定：
   /// GUI 默认落在 exe 同级「输出文件存档\」，用户可通过「更改目录」改到别处。
-  String _defaultOutputBase() {
+  String _defaultOutputBase({String suffix = ''}) {
     final dir = outputDir;
     final name = _tree?.uniqueDesignation ?? '编制图';
     final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final stamp = DateTime.now().toIso8601String().substring(0, 10);
-    return '$dir/${stamp}_$safe';
+    return '$dir/${stamp}_$safe$suffix';
   }
 
   /// GUI 输出目录：优先用户设置，否则 exe 同级「输出文件存档」。
@@ -2001,102 +2202,93 @@ class _HomePageState extends State<HomePage> {
     return '${(n / 1000000).toStringAsFixed(2)}M';
   }
 
-  /// 安卓自检：用随包发布的测试 JSON 验证「结构解析 → 隐藏 WebView 出图 → 删除测试图」。
-  Future<CheckItem> _runBundledSmoke() async {
-    final String name = tr('内置样例结构 + 出图');
-    Directory? tmp;
+  /// 自检：军标素材（57 类）全部可从包里读出且非空。
+  Future<CheckItem> _checkSymbolAssets() async {
+    final entries = kBattleOrderSymbolAssets.entries.toList();
+    final bad = <String>[];
+    for (final e in entries) {
+      try {
+        final ByteData d = await rootBundle.load(e.value);
+        if (d.lengthInBytes < 64) bad.add(e.key);
+      } catch (_) {
+        bad.add(e.key);
+      }
+    }
+    return CheckItem(
+      name: tr('军标素材'),
+      ok: bad.isEmpty,
+      detail: bad.isEmpty
+          ? tf('{n} 类素材全部可读', {'n': entries.length})
+          : '缺失 ${bad.length}/${entries.length}：${bad.take(5).join("、")}',
+      fix: bad.isEmpty ? null : tr('重新安装或解压完整素材包'),
+    );
+  }
+
+  /// 自检：用内置样例算一次海报布局，确认尺寸是正数且有限。
+  Future<CheckItem> _checkPosterLayout() async {
+    final String name = tr('海报布局');
     try {
-      final String raw = await rootBundle.loadString(
-        'assets/test/smoke_orbat.json',
-      );
+      final String raw =
+          await rootBundle.loadString('assets/test/smoke_orbat.json');
       final OrbatNode? tree = parseTreeJson(raw);
-      if (tree == null) {
-        return CheckItem(
-          name: name,
-          ok: false,
-          detail: tr('内置样例 JSON 无法解析'),
-          fix: tr('检查 assets/test/smoke_orbat.json 是否随包发布'),
-        );
-      }
-      final report = OrbatValidator.validate(tree);
-      if (!report.ok) {
-        return CheckItem(
-          name: name,
-          ok: false,
-          detail: tf('内置样例结构红牌 {n} 项', {'n': report.redCount}),
-          fix: tr('检查内置样例 JSON 的 SIDC/层级'),
-        );
-      }
-      final String normalized = normalizeTreeJson(
-        tree,
-        commandLevels: '1',
-        adaptForRender: true,
+      if (tree == null) throw StateError('内置样例 JSON 无法解析');
+      final Size sz = posterContentSize(tree, hqName: null);
+      final bool ok = sz.width.isFinite &&
+          sz.height.isFinite &&
+          sz.width > 0 &&
+          sz.height > 0;
+      return CheckItem(
+        name: name,
+        ok: ok,
+        detail: ok
+            ? '${sz.width.round()}×${sz.height.round()}（${tree.count} 节点样例）'
+            : '布局尺寸非法：${sz.width}×${sz.height}',
+        fix: ok ? null : tr('检查内置样例 JSON 或布局代码'),
       );
-      final hook = OrbatPipeline.androidRenderHook;
-      if (hook == null) {
+    } catch (e) {
+      return CheckItem(
+        name: name,
+        ok: false,
+        detail: '异常：$e',
+        fix: tr('检查内置样例 JSON 或布局代码'),
+      );
+    }
+  }
+
+  /// 自检：本地海报冒烟——内置样例真渲染一张 PNG，检查签名/尺寸/非空白。
+  ///
+  /// 离线、不调站点、不耗 API 额度；覆盖「素材 + 布局 + 离屏绘制 + 截图」整条主链路。
+  Future<CheckItem> _localPosterSmoke() async {
+    final String name = tr('本地出图冒烟');
+    final sw = Stopwatch()..start();
+    try {
+      final String raw =
+          await rootBundle.loadString('assets/test/smoke_orbat.json');
+      final OrbatNode? tree = parseTreeJson(raw);
+      if (tree == null) throw StateError('内置样例 JSON 无法解析');
+      final cap = await _capturePosterPng(tree, withDialog: false);
+      final RenderQuality q =
+          inspectPngQuality(cap.bytes, whiteBackground: true);
+      final int ms = sw.elapsedMilliseconds;
+      if (!q.ok) {
         return CheckItem(
           name: name,
           ok: false,
-          detail: tr('安卓渲染器未初始化'),
-          fix: tr('重启应用后重试'),
+          detail: 'PNG 校验失败：${q.detail}',
+          fix: tr('查看日志后重试；仍失败请反馈'),
         );
       }
-
-      tmp = await Directory.systemTemp.createTemp('orbat_bundled_smoke_');
-      final String outBase = '${tmp.path}${Platform.pathSeparator}smoke';
-
-      final Stopwatch watch = Stopwatch()..start();
-      _renderTicker?.cancel();
-      setState(() {
-        _rendering = true;
-        _renderStageName = '内置样例：准备';
-        _renderProgress = 0.01;
-        _renderElapsed = Duration.zero;
-        _renderLog.clear();
-        _lastRenderLogPath = null;
-        if (MediaQuery.of(context).size.width < 640) _mobilePane = 2;
-      });
-      _renderTicker = Timer.periodic(const Duration(milliseconds: 250), (_) {
-        if (!mounted) return;
-        setState(() => _renderElapsed = watch.elapsed);
-      });
-
-      final RenderResult result = await hook(normalized, outBase);
-      _renderTicker?.cancel();
-
-      if (!result.ok) {
-        return CheckItem(
-          name: name,
-          ok: false,
-          detail: tr('出图失败：${result.error ?? "未知错误"}'),
-          fix: tr('检查网络到 spatialillusions.com，或稍后重试'),
-        );
-      }
-      final String? pngPath = result.pngPath;
-      if (pngPath == null || !File(pngPath).existsSync()) {
-        return CheckItem(
-          name: name,
-          ok: false,
-          detail: tr('PNG 未生成'),
-          fix: tr('查看运行日志中的渲染阶段'),
-        );
-      }
-      final List<int> pngBytes = File(pngPath).readAsBytesSync();
-      if (!isValidPngBytes(pngBytes)) {
-        return CheckItem(
-          name: name,
-          ok: false,
-          detail: tr('PNG 校验失败（文件不完整）'),
-          fix: tr('重跑环境自检；仍失败请查看日志'),
-        );
-      }
-      final int kb = (pngBytes.length / 1024).round();
       return CheckItem(
         name: name,
         ok: true,
         detail: tf(
-          '{n} 节点 / 深度 {d}；PNG {kb}KB（测试图已自动删除）',
-          {'n': tree.count, 'd': tree.maxDepth, 'kb': kb},
+          '{ms}ms 出图成功，PNG {w}×{h}，{kb}KB',
+          {
+            'ms': ms,
+            'w': q.width,
+            'h': q.height,
+            'kb': (cap.bytes.length / 1024).round(),
+          },
         ),
       );
     } catch (e) {
@@ -2104,21 +2296,8 @@ class _HomePageState extends State<HomePage> {
         name: name,
         ok: false,
         detail: '异常：$e',
-        fix: tr('检查网络、WebView 与内置测试资源'),
+        fix: tr('查看日志后重试；仍失败请反馈'),
       );
-    } finally {
-      _renderTicker?.cancel();
-      if (mounted) {
-        setState(() {
-          _rendering = false;
-          _renderProgress = 0;
-          _renderStageName = '准备';
-        });
-      }
-      // 测试产物只用于本次自检，结束即删除（PNG/SVG/归一化 JSON 全在 tmp 下）。
-      try {
-        if (tmp != null && tmp.existsSync()) tmp.deleteSync(recursive: true);
-      } catch (_) {}
     }
   }
 
@@ -2132,7 +2311,7 @@ class _HomePageState extends State<HomePage> {
     }
     _selfCheckRunning = true;
     final progress = ValueNotifier<SelfCheckProgress>(
-      SelfCheckProgress(completed: 0, total: 10, label: tr('准备')),
+      SelfCheckProgress(completed: 0, total: 8, label: tr('准备')),
     );
     final navigator = Navigator.of(context, rootNavigator: true);
     final dialogFuture = showDialog<void>(
@@ -2146,14 +2325,16 @@ class _HomePageState extends State<HomePage> {
     SelfCheckResult result;
     try {
       result = await SelfCheck.run(
-        renderScriptPath: widget.settings.renderScriptPath,
         apiBaseUrl: widget.settings.apiBaseUrl,
         apiKey: widget.settings.apiKey,
-        // 真渲染一次（约 15-25 秒）：把"能不能出图"从猜测变成结论
+        // 本地优先自检：素材 + 布局 + 真渲染一张海报（离线，约 1-2 秒）
+        localFirst: true,
         smokeRender: true,
         outputDir: outputDir,
         mode: widget.settings.mode,
-        androidSmoke: Platform.isAndroid ? _runBundledSmoke : null,
+        assetsCheck: _checkSymbolAssets,
+        layoutCheck: _checkPosterLayout,
+        localSmoke: _localPosterSmoke,
         onProgress: (p) => progress.value = p,
       );
     } catch (e) {
@@ -2179,10 +2360,22 @@ class _HomePageState extends State<HomePage> {
       _appendLog('首次启动自检已记录，后续可在顶部「自检」按钮手动触发');
     }
 
-    await showDialog<void>(
+    await _showSelfCheckResultDialog(result);
+  }
+
+  /// 展示自检 / 线上兼容检查的结果列表。
+  Future<void> _showSelfCheckResultDialog(
+    SelfCheckResult result, {
+    String? title,
+  }) {
+    return showDialog<void>(
       context: context,
       builder: (ctx) {
         final theme = Theme.of(ctx);
+        final String heading = title ??
+            (result.allOk
+                ? tr('环境正常')
+                : tf('发现 {n} 项问题', {'n': result.failCount}));
         return AlertDialog(
           title: Row(
             children: [
@@ -2192,11 +2385,7 @@ class _HomePageState extends State<HomePage> {
                 size: 22,
               ),
               const SizedBox(width: 8),
-              Text(
-                result.allOk
-                    ? tr('环境正常')
-                    : tf('发现 {n} 项问题', {'n': result.failCount}),
-              ),
+              Expanded(child: Text(heading)),
             ],
           ),
           content: SizedBox(
@@ -2265,6 +2454,27 @@ class _HomePageState extends State<HomePage> {
         );
       },
     );
+  }
+
+  /// 「线上兼容环境检查」（⋯ 菜单）：只查线上 spatialillusions 出图所需依赖。
+  /// 与本地主路径无关，结果不影响主自检。
+  Future<void> _runOnlineCompatCheck() async {
+    if (_selfCheckRunning) {
+      _snack(tr('环境自检正在进行中'));
+      return;
+    }
+    _selfCheckRunning = true;
+    try {
+      final SelfCheckResult r = await SelfCheck.runOnlineCompat(
+        renderScriptPath: widget.settings.renderScriptPath,
+      );
+      if (!mounted) return;
+      await _showSelfCheckResultDialog(r, title: tr('线上兼容环境检查'));
+    } catch (e) {
+      _snack('检查失败：$e');
+    } finally {
+      _selfCheckRunning = false;
+    }
   }
 
   Future<void> _openSettings() async {
@@ -2708,13 +2918,26 @@ class _HomePageState extends State<HomePage> {
                     },
                   ),
                   const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: () => showTutorialDialog(ctx),
-                      icon: const Icon(Icons.menu_book_outlined, size: 16),
-                      label: Text(tr('查看内置教程（纯文字）')),
-                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => showTutorialDialog(ctx),
+                        icon: const Icon(Icons.menu_book_outlined, size: 16),
+                        label: Text(tr('查看内置教程（纯文字）')),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.of(ctx).pop();
+                          await Future<void>.delayed(
+                              const Duration(milliseconds: 200));
+                          if (mounted) await _showOnboarding(replay: true);
+                        },
+                        icon: const Icon(Icons.school_outlined, size: 16),
+                        label: Text(tr('重新查看使用引导')),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 12),
                   // 渲染脚本与 node 说明仅桌面有意义；安卓走 WebView 渲染，隐藏以省高度
@@ -2722,8 +2945,8 @@ class _HomePageState extends State<HomePage> {
                     TextField(
                       controller: scriptCtrl,
                       decoration: InputDecoration(
-                        labelText: tr('渲染脚本 render_orbat.js'),
-                        helperText: tr('出图用的线上渲染脚本绝对路径'),
+                        labelText: tr('线上兼容渲染脚本 render_orbat.js'),
+                        helperText: tr('仅「兼容出图（线上）」使用；默认本地出图不需要'),
                         helperMaxLines: 2,
                         border: _onyxStyle
                             ? InputBorder.none
@@ -2733,8 +2956,8 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(height: 12),
                     Text(
                       tr(
-                        '说明：出图必须联网，调用 spatialillusions.com 线上渲染器。\n'
-                        '需要 node ≥ 24，脚本会自行探测。',
+                        '说明：默认「出图」是本地海报风（离线，不需要 node/浏览器/网络）。\n'
+                        '这里配置的 render_orbat.js 仅用于 ⋯ 菜单里的「兼容出图（线上）」，需要 node ≥ 24 与 Chrome/Edge。',
                       ),
                       style: TextStyle(fontSize: 12),
                     ),
@@ -3274,26 +3497,22 @@ class _HomePageState extends State<HomePage> {
                 label: Text(tr('重新生成')),
               ),
         const SizedBox(width: 6),
+        // 出图主路径：本地海报风（编辑器同一套布局与军标），离线可用。
+        // 线上 spatialillusions 降级为兼容模式，收进 ⋯ 菜单，默认不跑。
         _tree == null
             ? OutlinedButton.icon(
                 onPressed: null,
                 icon: const Icon(Icons.photo_outlined, size: 18),
                 label: Text(tr('出图')),
               )
-            : FilledButton.icon(
-                onPressed: _busy ? null : _render,
-                icon: const Icon(Icons.photo_outlined, size: 18),
-                label: Text(tr('出图')),
+            : Tooltip(
+                message: tr('本地出图（海报风）：白底 PNG，含标题/梯队/图例/页脚；离线可用'),
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : _renderPoster,
+                  icon: const Icon(Icons.photo_outlined, size: 18),
+                  label: Text(tr('出图')),
+                ),
               ),
-        const SizedBox(width: 6),
-        Tooltip(
-          message: tr('海报风 PNG（实验）：本地渲染，白底，含标题/图例/页脚'),
-          child: OutlinedButton.icon(
-            onPressed: _busy ? null : _renderPoster,
-            icon: const Icon(Icons.image_outlined, size: 18),
-            label: Text(tr('海报 · 实验')),
-          ),
-        ),
         const SizedBox(width: 10),
         IconButton(
           tooltip: tr('环境自检（检查依赖与工具是否齐全）'),
@@ -3327,10 +3546,19 @@ class _HomePageState extends State<HomePage> {
               case 'theme':
                 widget.onToggleTheme();
                 break;
+              case 'online':
+                _render();
+                break;
+              case 'onlinecheck':
+                _runOnlineCompatCheck();
+                break;
             }
           },
           itemBuilder: (_) => [
             _menuItem('json', Icons.folder_open_outlined, tr('打开编制 JSON')),
+            _menuItem('online', Icons.cloud_outlined, tr('兼容出图（线上）')),
+            _menuItem('onlinecheck', Icons.fact_check_outlined,
+                tr('线上兼容环境检查')),
             _menuItem('usage', Icons.data_usage_outlined, tr('API 用量')),
             _menuItem('conv', Icons.chat_bubble_outline, tr('API 对话')),
             _menuItem('tutorial', Icons.menu_book_outlined, tr('教程')),
@@ -3361,7 +3589,7 @@ class _HomePageState extends State<HomePage> {
           label: Text(tr('生成')),
         ),
         OutlinedButton.icon(
-          onPressed: (_busy || _tree == null) ? null : _render,
+          onPressed: (_busy || _tree == null) ? null : _renderPoster,
           icon: const Icon(Icons.photo_outlined, size: 16),
           label: Text(tr('出图')),
         ),
@@ -3395,6 +3623,12 @@ class _HomePageState extends State<HomePage> {
                 break;
               case 'theme':
                 widget.onToggleTheme();
+                break;
+              case 'online':
+                _render();
+                break;
+              case 'onlinecheck':
+                _runOnlineCompatCheck();
                 break;
               case 'settings':
                 _openSettings();
@@ -3438,6 +3672,26 @@ class _HomePageState extends State<HomePage> {
               child: ListTile(
                 leading: Icon(Icons.folder_open_outlined, size: 20),
                 title: Text(tr('打开编制 JSON'), style: TextStyle(fontSize: 14)),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+              ),
+            ),
+            PopupMenuItem(
+              value: 'online',
+              child: ListTile(
+                leading: Icon(Icons.cloud_outlined, size: 20),
+                title:
+                    Text(tr('兼容出图（线上）'), style: TextStyle(fontSize: 14)),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+              ),
+            ),
+            PopupMenuItem(
+              value: 'onlinecheck',
+              child: ListTile(
+                leading: Icon(Icons.fact_check_outlined, size: 20),
+                title: Text(tr('线上兼容环境检查'),
+                    style: TextStyle(fontSize: 14)),
                 contentPadding: EdgeInsets.zero,
                 dense: true,
               ),
@@ -5576,7 +5830,7 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(width: 8),
                   // 白色背景开关
                   Tooltip(
-                    message: tr('开=白底 PNG；关=透明底（可叠自定义背景图）'),
+                    message: tr('开=白底 PNG；关=透明底（仅线上兼容出图生效）'),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -5606,22 +5860,6 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  if (compact)
-                    IconButton(
-                      tooltip: tr('海报风 PNG（实验）：本地渲染，白底'),
-                      onPressed: _busy ? null : _renderPoster,
-                      icon: const Icon(Icons.image_outlined, size: 18),
-                    )
-                  else
-                    Tooltip(
-                      message: tr('海报风 PNG（实验）：本地渲染，白底，含标题/图例/页脚'),
-                      child: OutlinedButton.icon(
-                        onPressed: _busy ? null : _renderPoster,
-                        icon: const Icon(Icons.image_outlined, size: 16),
-                        label: Text(tr('海报风 · 实验')),
-                      ),
-                    ),
                   const SizedBox(width: 4),
                   if (compact)
                     IconButton(
