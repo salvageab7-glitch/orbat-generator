@@ -31,6 +31,7 @@ const outputSchema = {
     shouldPresent: { type: 'boolean' },
     outputDirectoryResolved: { oneOf: [{ type: 'string' }, { type: 'null' }] },
     nodeCount: { type: 'integer' },
+    renderer: { type: 'string' },
     depth: { type: 'integer' },
     redCount: { type: 'integer' },
     warnCount: { type: 'integer' },
