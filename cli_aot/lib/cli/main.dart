@@ -796,7 +796,19 @@ Future<RenderResult> _renderLocalPoster(
   final String sep = Platform.pathSeparator;
   Directory? tmp;
   try {
-    tmp = Directory.systemTemp.createTempSync('orbat_poster_');
+    // 输出目录可能还不存在（与线上路径保持一致：先确保可创建，再写 PNG）。
+    final Directory outParent = Directory(outputBase).parent;
+    if (!outParent.existsSync()) {
+      await outParent.create(recursive: true);
+    }
+    tmp = _createPosterTempDir(outputBase);
+    if (tmp == null) {
+      return RenderResult(
+        ok: false,
+        error: '找不到可写的临时目录（系统临时、输出目录、exe 同级均不可写）',
+        elapsed: sw.elapsed,
+      );
+    }
     final String jsonPath = '${tmp.path}${sep}input.json';
     File(jsonPath).writeAsStringSync(
       normalizeTreeJson(root, adaptForRender: true),
@@ -869,6 +881,25 @@ Future<RenderResult> _renderLocalPoster(
       tmp?.deleteSync(recursive: true);
     } catch (_) {}
   }
+}
+
+/// 为本地海报渲染找可写临时目录：系统临时 → 输出目录 → exe 同级。
+///
+/// 沙箱/受控环境里 TEMP 可能不可写（errno 5），不能只依赖系统临时目录。
+Directory? _createPosterTempDir(String outputBase) {
+  final List<String> bases = <String>[
+    Directory.systemTemp.path,
+    File(outputBase).parent.path,
+    File(Platform.resolvedExecutable).parent.path,
+  ];
+  for (final String base in bases) {
+    try {
+      return Directory(base).createTempSync('orbat_poster_');
+    } catch (_) {
+      // try next candidate
+    }
+  }
+  return null;
 }
 
 /// 本地渲染器探测顺序：已装桌面版 → 自带渲染器（exe 同级 / poster 子目录）。

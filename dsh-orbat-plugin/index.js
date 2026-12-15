@@ -29,7 +29,7 @@ const outputSchema = {
     rendered: { type: 'boolean' },
     outcome: { type: 'string', enum: ['rendered', 'validation_failed', 'error'] },
     shouldPresent: { type: 'boolean' },
-    outputDirectoryResolved: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    outputDirectoryResolved: { oneOf: [{ type: 'string' }, { type: 'null' }] },
     nodeCount: { type: 'integer' },
     depth: { type: 'integer' },
     redCount: { type: 'integer' },
@@ -74,7 +74,7 @@ const jsonParameters = {
       description: 'ORBAT JSON file path: absolute, or relative to the session workspace. Use instead of json to avoid re-emitting a large file. / 编制 JSON 文件路径：绝对路径或相对会话工作区；优先用 path，避免把大 JSON 再输出一遍。',
     },
   },
-  anyOf: [{ required: ['json'] }, { required: ['path'] }],
+  oneOf: [{ required: ['json'] }, { required: ['path'] }],
 };
 
 const renderParameters = {
@@ -94,7 +94,7 @@ const renderParameters = {
       description: 'Optional short output title; used only as a filename label, never as a path. / 可选的简短标题，仅作文件名标签，不会作为路径使用。',
     },
   },
-  anyOf: [
+  oneOf: [
     { required: ['json'] },
     { required: ['path'] },
   ],
