@@ -94,6 +94,8 @@ const Map<String, String> kBattleOrderSymbolAssets = <String, String>{
   '160700': 'assets/sidc_bo/160700.png', // Finance
 
   // —— 别名：近义码共用同一枚图标 ——
+  '121000': 'assets/sidc_bo/121100.png', // Combined Arms（综合兵种；暂用步兵图标）
+  '121104': 'assets/sidc_bo/121100.png', // Motorized / 海军步兵（暂用步兵图标）
   '121300': 'assets/sidc_bo/120501.png', // Reconnaissance / Cavalry / Scout
   '121301': 'assets/sidc_bo/120501.png', // Reconnaissance and Surveillance
   '121800': 'assets/sidc_bo/121700.png', // Special Operations Forces (SOF)

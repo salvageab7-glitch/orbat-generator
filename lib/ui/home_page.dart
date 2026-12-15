@@ -702,7 +702,9 @@ class _HomePageState extends State<HomePage> {
                               bullet(tr('顶栏「出图」= 本地海报风 PNG：白底，含标题/梯队/图例/页脚；离线可用，不需要 Node.js、Chrome 或网络。')),
                               bullet(tr('线上兼容出图收在右上角「⋯」菜单，默认不跑；需要时再点。')),
                               bullet(tf('示例编制已放在：{p}', {'p': sampleDir})),
-                              bullet(tr('点「打开编制 JSON」会默认打开这个文件夹，可直接选示例《1981 苏联海军步兵旅》试用。')),
+                              bullet(Platform.isAndroid
+                                  ? tr('在「打开编制 JSON」的文件选择器里进入这个文件夹，即可选示例《1981 苏联海军步兵旅》试用。')
+                                  : tr('点「打开编制 JSON」会默认打开这个文件夹，可直接选示例《1981 苏联海军步兵旅》试用。')),
                               bullet(tr('想用别的档案，把 JSON 放进该文件夹即可。')),
                             ],
                           )
@@ -888,7 +890,7 @@ class _HomePageState extends State<HomePage> {
             '识图功能需要 OpenAI 兼容 API 的 Key：\n\n'
             '1. 在 API 提供方（DeepSeek / OpenAI 等）创建 Key；\n'
             '2. 点下方「打开设置」粘贴 Key，并按需填写 API 地址与模型 id；\n'
-            '3. 出图功能不需要 Key，但需要安装 Node.js 24 或更高版本。\n\n'
+            '3. 出图（本地海报 PNG）不需要 Key、Node 或网络；仅「兼容出图（线上）」才需要 Node 24+ 与浏览器。\n\n'
             '之后可随时在右上角设置里修改。',
           ),
         ),

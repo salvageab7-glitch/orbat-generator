@@ -48,7 +48,7 @@ Agent 交接（模式三）
 · 桌面安装版：软件目录\\编制JSON\\1981-苏联-海军步兵旅-可信度A.json
 · 安卓：Download/orbat_samples/1981-苏联-海军步兵旅-可信度A.json
 
-点顶栏「打开编制 JSON」会默认打开这个文件夹，直接选示例就能看结构、改单位、试出图。
+点顶栏「打开编制 JSON」：桌面版默认打开这个文件夹，安卓请在文件选择器的 Download/orbat_samples 里选示例，就能看结构、改单位、试出图。
 自己的档案也放进这个文件夹即可。若示例被删除，下次启动会重新释放一份。
 
 ────────────────────────────
@@ -228,7 +228,8 @@ A sample is bundled: "1981 Soviet Naval Infantry Brigade (confidence A)", 55 nod
 · Desktop install: <app folder>\\编制JSON\\1981-苏联-海军步兵旅-可信度A.json
 · Android: Download/orbat_samples/1981-苏联-海军步兵旅-可信度A.json
 
-"Open ORBAT JSON" opens this folder by default — pick the sample to inspect,
+"Open ORBAT JSON" opens this folder by default on desktop; on Android, find the
+sample inside Download/orbat_samples in the file picker. Pick it to inspect,
 edit and try rendering. Drop your own JSON files there too. If the sample is
 deleted, it is restored on the next launch.
 

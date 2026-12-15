@@ -457,8 +457,8 @@ const Map<String, String> _en = {
   '成功 {n}': 'Succeeded {n}',
   '把一个 PDF 交给视觉模型，需要逐页转成图片，token 消耗通常是单张图片的 3-10 倍，页数多的文件尤其明显。\n\n更省的做法：\n· 只截取需要的那一页导出为 PNG 再导入\n· 或把文字复制到「纯文本」模式\n\n当前版本尚未开放 PDF/DOC 的直接解析，继续会提示你改用截图或文本。':
       'Sending a PDF to a vision model means converting every page to an image — typically 3-10x the tokens of a single picture, worse for long documents.\n\nCheaper options:\n· Screenshot just the page you need, export as PNG and import that\n· Or paste the text into Plain-text mode\n\nDirect PDF/DOC parsing is not available in this version; continuing will ask you to use screenshots or text.',
-  '识图功能需要 OpenAI 兼容 API 的 Key：\n\n1. 在 API 提供方（DeepSeek / OpenAI 等）创建 Key；\n2. 点下方「打开设置」粘贴 Key，并按需填写 API 地址与模型 id；\n3. 出图功能不需要 Key，但需要安装 Node.js 24 或更高版本。\n\n之后可随时在右上角设置里修改。':
-      'Image recognition needs an OpenAI-compatible API key:\n\n1. Create a key with your provider (DeepSeek / OpenAI, etc.);\n2. Click "Open settings" below, paste the key, and set the API base URL/model id as needed;\n3. Rendering does not need a key, but requires Node.js 24 or newer.\n\nYou can change this anytime in Settings.',
+  '识图功能需要 OpenAI 兼容 API 的 Key：\n\n1. 在 API 提供方（DeepSeek / OpenAI 等）创建 Key；\n2. 点下方「打开设置」粘贴 Key，并按需填写 API 地址与模型 id；\n3. 出图（本地海报 PNG）不需要 Key、Node 或网络；仅「兼容出图（线上）」才需要 Node 24+ 与浏览器。\n\n之后可随时在右上角设置里修改。':
+      'Image recognition needs an OpenAI-compatible API key:\n\n1. Create a key with your provider (DeepSeek / OpenAI, etc.);\n2. Click "Open settings" below, paste the key, and set the API base URL/model id as needed;\n3. Rendering (local poster PNG) needs no key, Node or network; only "Legacy render (online)" needs Node 24+ and a browser.\n\nYou can change this anytime in Settings.',
   '模型原生思考链（reasoning_content）：仅 deepseek-reasoner 等模型会产生；deepseek-flash 默认关闭，此栏通常为空。':
       'Model reasoning (reasoning_content): only produced by models such as deepseek-reasoner; disabled by default in deepseek-flash, so this is usually empty.',
   '校验问题（{n}）': 'Validation issues ({n})',
@@ -469,8 +469,8 @@ const Map<String, String> _en = {
   'JSON 无法解析为编制树\n请切到「JSON 编辑」检查语法':
       'Cannot parse this JSON into a tree.\nCheck the syntax in the JSON tab.',
   '正在出图…\n进度见上方，完整日志在下方': 'Rendering…\nProgress above, full log below.',
-  '点顶部「出图」调用线上渲染器\n需要联网，约 15-60 秒':
-      'Click Render to use the online renderer.\nNeeds internet, about 15-60 seconds.',
+  '点顶部「出图」生成本地海报 PNG\n离线可用，通常数秒完成':
+      'Click Render to create a local poster PNG.\nWorks offline, usually a few seconds.',
   '正在出图': 'Rendering',
   '正在调用线上渲染器': 'Calling the online renderer',
   '页面已在后台运行，请保持网络连接（约 15-60 秒）':
@@ -556,6 +556,8 @@ const Map<String, String> _en = {
       'Local render (poster): white-background PNG with title, echelons, legend and footer; works offline',
   '开=白底 PNG；关=透明底（仅线上兼容出图生效）':
       'On = white background; Off = transparent (legacy online render only)',
+  '在「打开编制 JSON」的文件选择器里进入这个文件夹，即可选示例《1981 苏联海军步兵旅》试用。':
+      'In the "Open ORBAT JSON" file picker, open this folder and pick the sample "1981 Soviet Naval Infantry Brigade" to try it.',
 };
 
 /// 模板 key 以 `{name}` 形式写在 _en 里，由 tf() 替换占位符。
