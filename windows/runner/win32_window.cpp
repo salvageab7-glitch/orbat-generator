@@ -181,7 +181,23 @@ bool Win32Window::Create(const std::wstring& title,
 }
 
 bool Win32Window::Show() {
+  if (hidden_mode_ && window_handle_) {
+    // Headless: keep it off-screen so Flutter still produces frames, but the
+    // user never sees a window. SW_SHOWNOACTIVATE avoids stealing focus.
+    ShowWindow(window_handle_, SW_SHOWNOACTIVATE);
+    SetWindowPos(window_handle_, nullptr, -32000, -32000, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    return true;
+  }
   return ShowWindow(window_handle_, SW_SHOWNORMAL);
+}
+
+void Win32Window::PrepareHidden() {
+  hidden_mode_ = true;
+  if (window_handle_) {
+    SetWindowPos(window_handle_, nullptr, -32000, -32000, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  }
 }
 
 // static

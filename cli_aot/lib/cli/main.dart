@@ -9,6 +9,7 @@
 /// 用法见 `orbat.bat --help`
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,7 +28,7 @@ import '../core/self_check.dart';
 import '../core/usage_store.dart';
 import '../pipeline.dart';
 import '../render/renderer.dart'
-    show RenderQuality, RenderResult, downscalePngToWidth;
+    show RenderQuality, RenderResult, downscalePngToWidth, inspectPngQuality;
 import '../ai/image_prep.dart';
 import '../ai/prompt.dart';
 import '../services/settings_store.dart';
@@ -524,7 +525,7 @@ Future<void> _cmdRender(List<String> args) async {
   final outBase = _option(args, 'out');
   final imagePath = _option(args, 'image');
   final textPath = _option(args, 'text');
-  final whiteBg = _flag(args, 'white-bg', defaultValue: true);
+  final whiteBg = _flag(args, 'white-bg', defaultValue: Platform.environment['ORBAT_WHITE_BG'] != '0');
   // --raw-names：保留原文称号/番号（对应界面「全中文输出」开关取消勾选）
   final forceChinese = !args.contains('--raw-names');
 
@@ -695,31 +696,201 @@ Future<void> _cmdRender(List<String> args) async {
         return '$inputDir${Platform.pathSeparator}${stamp}_$name';
       }();
   final maxWidth = int.tryParse(_option(args, 'max-width') ?? '') ?? 4096;
-  final rendered = await _renderWithLayout(
-    pipeline,
-    root,
-    resolvedBase,
-    maxWidth: maxWidth,
-    whiteBackground: whiteBg,
-  );
-  final r = rendered.result;
+  final String themeArg = args.contains('--online')
+      ? 'online'
+      : (_option(args, 'theme') ?? 'auto').toLowerCase();
+  final String theme =
+      (themeArg == 'online' || themeArg == 'poster') ? themeArg : 'auto';
+  final int posterScale =
+      (int.tryParse(_option(args, 'scale') ?? '') ?? 2).clamp(1, 3);
+  final String? posterHq = _option(args, 'hq');
+
+  RenderResult r;
+  Map<String, dynamic> layout;
+  String rendererName;
+  final List<String> themeNotices = <String>[];
+
+  if (theme == 'online') {
+    final rendered = await _renderWithLayout(
+      pipeline,
+      root,
+      resolvedBase,
+      maxWidth: maxWidth,
+      whiteBackground: whiteBg,
+    );
+    r = rendered.result;
+    layout = rendered.layout;
+    rendererName = 'online';
+  } else {
+    final RenderResult local = await _renderLocalPoster(
+      root,
+      resolvedBase,
+      scale: posterScale,
+      hq: posterHq,
+    );
+    if (local.ok) {
+      r = local;
+      layout = <String, dynamic>{
+        'strategy': 'poster',
+        'width': local.quality?.width ?? 0,
+        'height': local.quality?.height ?? 0,
+      };
+      rendererName = 'poster';
+    } else if (theme == 'auto') {
+      themeNotices.add('本地海报渲染失败，已回退线上：${local.error}');
+      final rendered = await _renderWithLayout(
+        pipeline,
+        root,
+        resolvedBase,
+        maxWidth: maxWidth,
+        whiteBackground: whiteBg,
+      );
+      r = rendered.result;
+      layout = rendered.layout;
+      rendererName = 'online';
+    } else {
+      r = local;
+      layout = <String, dynamic>{'strategy': 'poster'};
+      rendererName = 'poster';
+    }
+  }
+
   final data = <String, dynamic>{
     'outputBase': resolvedBase,
     'source': sourceInfo,
     'nodeCount': root.count,
     'ok': r.ok,
+    'renderer': rendererName,
     'png': r.pngPath,
     'svg': r.svgPath,
     'error': r.error ?? (r.ok ? null : '渲染失败'),
     'elapsedMs': r.elapsed.inMilliseconds,
-    'notices': [...gateNotices, ...r.notices],
-    'layout': rendered.layout,
+    'notices': [...gateNotices, ...themeNotices, ...r.notices],
+    'layout': layout,
     if (r.quality != null) 'quality': r.quality!.toJson(),
   };
   // render 的成败必须同时反映在顶层 ok 和进程退出码上；
   // 校验红牌仍走 validate 的“报告”语义，不受此影响。
   _out(_ok('render', data, ok: r.ok));
   if (!r.ok) exitCode = 1;
+}
+
+/// 本地海报出图：优先调用已装桌面版（同像素），其次自带无头渲染器。
+///
+/// 找不到渲染器或渲染失败时返回 ok=false，由调用方按 `--theme` 决定是否回退线上。
+Future<RenderResult> _renderLocalPoster(
+  OrbatNode root,
+  String outputBase, {
+  int scale = 2,
+  String? hq,
+}) async {
+  final Stopwatch sw = Stopwatch()..start();
+  final String? host = _findPosterHost();
+  if (host == null) {
+    return RenderResult(
+      ok: false,
+      error: '未找到本地海报渲染器（桌面版 启动.exe 或 poster_render.exe）',
+      elapsed: sw.elapsed,
+    );
+  }
+  final String sep = Platform.pathSeparator;
+  Directory? tmp;
+  try {
+    tmp = Directory.systemTemp.createTempSync('orbat_poster_');
+    final String jsonPath = '${tmp.path}${sep}input.json';
+    File(jsonPath).writeAsStringSync(
+      normalizeTreeJson(root, adaptForRender: true),
+    );
+    final String pngPath = '$outputBase.png';
+    final List<String> procArgs = <String>[
+      '--in', jsonPath,
+      '--poster',
+      '--out', pngPath,
+      '--scale', '$scale',
+      '--hidden',
+      '--exit',
+    ];
+    if (hq != null && hq.trim().isNotEmpty) {
+      procArgs
+        ..add('--hq')
+        ..add(hq.trim());
+    }
+    final Process proc = await Process.start(host, procArgs);
+    // 必须把 stdout/stderr 读走，避免管道写满导致子进程阻塞。
+    final Future<String> outFuture =
+        proc.stdout.transform(utf8.decoder).join();
+    final Future<String> errFuture =
+        proc.stderr.transform(utf8.decoder).join();
+    int code = -1;
+    try {
+      code = await proc.exitCode.timeout(const Duration(seconds: 180));
+    } on TimeoutException {
+      proc.kill();
+      try {
+        await proc.exitCode.timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+    final String outText = await outFuture;
+    final String errText = await errFuture;
+    final File f = File(pngPath);
+    if (code != 0 || !f.existsSync() || f.lengthSync() < 1024) {
+      final String tail = '${errText.trim()}\n${outText.trim()}'.trim();
+      return RenderResult(
+        ok: false,
+        error: '本地海报渲染失败（exit=$code）'
+            '${tail.isEmpty ? '' : '：${_lastLines(tail)}'}',
+        elapsed: sw.elapsed,
+      );
+    }
+    final RenderQuality q =
+        inspectPngQuality(f.readAsBytesSync(), whiteBackground: true);
+    if (!q.ok) {
+      return RenderResult(
+        ok: false,
+        error: '本地海报校验失败：${q.detail}',
+        elapsed: sw.elapsed,
+        quality: q,
+      );
+    }
+    return RenderResult(
+      ok: true,
+      pngPath: pngPath,
+      elapsed: sw.elapsed,
+      quality: q,
+    );
+  } catch (e) {
+    return RenderResult(
+      ok: false,
+      error: '本地海报渲染异常：$e',
+      elapsed: sw.elapsed,
+    );
+  } finally {
+    try {
+      tmp?.deleteSync(recursive: true);
+    } catch (_) {}
+  }
+}
+
+/// 本地渲染器探测顺序：已装桌面版 → 自带渲染器（exe 同级 / poster 子目录）。
+String? _findPosterHost() {
+  final String dir = File(Platform.resolvedExecutable).parent.path;
+  final String sep = Platform.pathSeparator;
+  final List<String> candidates = <String>[
+    '$dir${sep}启动.exe',
+    '$dir${sep}orbat_core.exe',
+    '$dir${sep}poster_render.exe',
+    '$dir${sep}poster${sep}poster_render.exe',
+  ];
+  for (final String c in candidates) {
+    if (File(c).existsSync()) return c;
+  }
+  return null;
+}
+
+String _lastLines(String s, {int lines = 4}) {
+  final List<String> all = s.trim().split('\n');
+  if (all.length <= lines) return all.join('\n');
+  return '...\n${all.sublist(all.length - lines).join('\n')}';
 }
 
 /// 出图并在超宽时尝试 `commandLevels:"2"`；只保留更窄的结果。
@@ -1000,7 +1171,7 @@ Future<void> _cmdBatch(List<String> args) async {
   }
 
   final settings = await SettingsStore.load();
-  final whiteBg = _flag(args, 'white-bg', defaultValue: true);
+  final whiteBg = _flag(args, 'white-bg', defaultValue: Platform.environment['ORBAT_WHITE_BG'] != '0');
   final bool validateOnly = args.contains('--validate-only');
   final bool rescan = !args.contains('--no-rescan');
   final int maxWidth = int.tryParse(_option(args, 'max-width') ?? '') ?? 4096;
@@ -1363,7 +1534,7 @@ ORBAT CLI —— 编制图生成器的命令行接口
   audit      一致性审计 + 跨父同名扫描（只读；--strict 时红牌 exit=3）
   edit       按路径改单位名称/注释/SIDC（补丁式，不重写整棵树）
   normalize  归一化为渲染器要求的 7 键结构
-  render     出图（PNG + SVG）
+  render     出图（本地海报 PNG；线上兼容 PNG + SVG）
   generate   从图片或文字生成编制 JSON（调 AI）
   selfcheck  检查本机依赖（node/浏览器/脚本/网络）
   usage      查看 API 调用次数与 token 消耗
@@ -1391,7 +1562,11 @@ ORBAT CLI —— 编制图生成器的命令行接口
   --adapt-for-render    normalize 时按名称修正梯队段（仅影响渲染副本）
   --command-levels 3    normalize 的 commandLevels
   --validate-only       render 只校验，不出图（exit 3=红牌）
-  --max-width <px>      超宽自动尝试 commandLevels:"2" 的阈值（默认 4096）
+  --theme auto|poster|online  render 引擎：默认 auto（本地失败才回退线上）
+  --online              --theme online 的别名
+  --scale 1|2           本地海报输出倍率（默认 2）
+  --hq <名称>           本地海报的 HQ 侧接单位名
+  --max-width <px>      仅线上：超宽自动尝试 commandLevels:"2" 的阈值（默认 4096）
   --no-rescan           batch 结束后不再扫描新增文件
   --no-white-bg         render 输出透明底 PNG
   --white-bg false      同上，显式关闭白底

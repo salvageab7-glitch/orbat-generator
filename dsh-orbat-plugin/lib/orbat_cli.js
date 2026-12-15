@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -628,7 +628,33 @@ export function createOrbatCli({
 
       const resolvedBase = path.resolve(outputBase);
       const pngPath = await verifiedOutput(`${resolvedBase}.png`, outputDir.path, 'PNG');
-      const svgPath = await verifiedOutput(`${resolvedBase}.svg`, outputDir.path, 'SVG');
+      let svgPath = null;
+      try {
+        svgPath = await verifiedOutput(`${resolvedBase}.svg`, outputDir.path, 'SVG');
+      } catch {
+        // 线上兼容偶尔会把 SVG 留在 `*.orbat-tmp-*.svg`（stdout 那一行没被 CLI 收到）；
+        // 这里做一次回收，避免 PNG 成功却丢掉矢量产物。
+        try {
+          const dir = path.dirname(resolvedBase);
+          const prefix = `${path.basename(resolvedBase)}.orbat-tmp-`;
+          const entries = await readdir(dir);
+          const leftover = entries.find((name) => name.startsWith(prefix) && name.endsWith('.svg'));
+          if (leftover) {
+            await rename(path.join(dir, leftover), `${resolvedBase}.svg`);
+            svgPath = await verifiedOutput(`${resolvedBase}.svg`, outputDir.path, 'SVG');
+          }
+        } catch {
+          svgPath = null;
+        }
+      }
+      let renderer = 'unknown';
+      try {
+        const lines = result.stdout.trim().split('\n');
+        const envelope = JSON.parse(lines[lines.length - 1]);
+        renderer = valueText(envelope?.data?.renderer) || 'unknown';
+      } catch {
+        // Older CLI or non-JSON tail: keep 'unknown'.
+      }
       keepOutput = true;
       return {
         success: true,
@@ -638,7 +664,7 @@ export function createOrbatCli({
         shouldPresent: true,
         outputDirectoryResolved: outputDir.basePath,
         nodeCount: checked.nodeCount,
-        nodeVersion: result.nodeVersion,
+        renderer,
         outputDirectory: outputDir.path,
         baseOutputDirectory: outputDir.basePath,
         pngPath,
@@ -695,7 +721,7 @@ export function createOrbatCli({
       const checks = [
         { name: 'Settings / 设置', passed: true, detail: 'Preferences loaded / 设置读取成功' },
         { name: 'Validation / 校验', passed: rendered.success === true && rendered.valid === true, detail: `${rendered.nodeCount ?? 0} nodes / ${rendered.nodeCount ?? 0} 个单位` },
-        { name: 'Node + browser renderer / Node 与浏览器渲染', passed: rendered.rendered === true, detail: rendered.nodeVersion ? `Node ${rendered.nodeVersion}` : (rendered.error ?? 'No render result / 无渲染结果') },
+        { name: 'Renderer / 出图引擎', passed: rendered.rendered === true, detail: rendered.renderer ? `${rendered.renderer}` : (rendered.error ?? 'No render result / 无渲染结果') },
         { name: 'Temporary output cleanup / 临时文件清理', passed: cleanupSucceeded, detail: cleanupSucceeded ? 'Clean / 已清理' : 'Cleanup failed / 清理失败' },
       ];
       return {
@@ -704,13 +730,13 @@ export function createOrbatCli({
         outcome: rendered.outcome,
         shouldPresent: false,
         nodeCount: rendered.nodeCount ?? 0,
-        nodeVersion: rendered.nodeVersion ?? '',
+        renderer: rendered.renderer ?? '',
         elapsedMs: Date.now() - startedAt,
         outputDirectory: rendered.baseOutputDirectory || renderSettings.outputDirectory || '',
         checks,
         ...(rendered.error ? { error: valueText(rendered.error, 1_000) } : {}),
         summary: success
-          ? `工作流自检通过：校验、Node/浏览器出图与清理均正常。 / Workflow check passed: validation, Node/browser rendering and cleanup are healthy.`
+          ? `工作流自检通过：校验、本地/线上出图与清理均正常。 / Workflow check passed: validation, local/online rendering and cleanup are healthy.`
           : `工作流自检失败：${rendered.error ?? (cleanupSucceeded ? 'Render failed.' : 'Temporary output cleanup failed.')} / Workflow self-check failed: ${rendered.error ?? (cleanupSucceeded ? 'render failed' : 'temporary output cleanup failed')}.`,
       };
     } catch (error) {
@@ -721,7 +747,7 @@ export function createOrbatCli({
         outcome: 'error',
         shouldPresent: false,
         nodeCount: 0,
-        nodeVersion: '',
+        renderer: '',
         elapsedMs: Date.now() - startedAt,
         outputDirectory: settings?.outputDirectory || '',
         checks: [
@@ -742,30 +768,18 @@ export function createOrbatCli({
     if (!exeInfo?.isFile()) {
       throw new OrbatCliError('CLI_NOT_FOUND', `Bundled ORBAT CLI not found: ${executable}`);
     }
-    const runtimeScripts = ['render_orbat.js', 'cdp.js'].map((name) => path.join(root, 'runtime', name));
-    if (render) {
-      for (const script of runtimeScripts) {
-        if (!(await stat(script).then((info) => info.isFile()).catch(() => false))) {
-          throw new OrbatCliError('RENDER_RUNTIME_MISSING', `The plugin package is missing runtime/${path.basename(script)}.`);
-        }
-      }
-    }
-
     await mkdir(scratchRoot, { recursive: true });
     const work = await mkdtemp(path.join(scratchRoot, 'orbat-input-'));
     const inputPath = path.join(work, 'input.json');
     try {
       await writeFile(inputPath, json, { encoding: 'utf8', flag: 'wx' });
-      const nodeRuntime = render ? await resolveNodeExecutable({
-        subprocess,
-        parentEnv: env,
-        packageRoot: root,
-        appData,
-        scratchRoot,
-        signal,
-      }) : null;
+      // 出图交给捆绑的 CLI：它按「已装桌面版 → 自带 poster_render → 线上」选择引擎，
+      // 插件不再直接驱动 node/浏览器；线上兼容仍由 CLI 自己处理。
+      // 测试可用 ORBAT_RENDER_THEME=online 强制走旧线上链路。
+      const renderTheme =
+        process.env.ORBAT_RENDER_THEME === 'online' ? 'online' : 'auto';
       const argv = render
-        ? [nodeRuntime.path, runtimeScripts[0], inputPath, outputBase]
+        ? [executable, 'render', '--in', inputPath, '--out', outputBase, '--theme', renderTheme]
         : [
             executable,
             command,
@@ -789,7 +803,7 @@ export function createOrbatCli({
         cancelable: render,
         timeoutMs: render ? RENDER_DEADLINE_MS : VALIDATE_DEADLINE_MS,
       });
-      return render ? { ...result, nodeVersion: nodeRuntime.version } : result;
+      return result;
     } finally {
       await rm(work, { recursive: true, force: true });
     }

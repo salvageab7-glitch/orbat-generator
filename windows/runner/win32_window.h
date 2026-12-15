@@ -39,6 +39,11 @@ class Win32Window {
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
 
+  // Headless helpers (poster_shell): keep the window off-screen so the first
+  // frame is still rendered but the user never sees it.
+  void PrepareHidden();
+  bool hidden_mode_ = false;
+
   // Release OS resources associated with window.
   void Destroy();
 

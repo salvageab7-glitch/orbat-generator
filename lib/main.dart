@@ -180,14 +180,31 @@ Future<void> main(List<String> args) async {
         '| key=${AppLogger.keyFingerprint(settings.apiKey)}',
   );
   // 支持 `启动.exe <某编制.json>` 直接打开；`<某图片.png> --generate` 直接识图
-  final jsonArg = args.where((a) => !a.startsWith('--')).toList();
+  // 带值的选项先吃掉值，避免把 --out/--hq/--scale 的参数当成 JSON 路径。
+  const valuedOptions = {'--in', '--out', '--scale', '--hq'};
+  final jsonArg = <String>[];
+  for (var i = 0; i < args.length; i++) {
+    final String a = args[i];
+    if (a.startsWith('--')) {
+      if (valuedOptions.contains(a) && i + 1 < args.length) i++;
+      continue;
+    }
+    jsonArg.add(a);
+  }
+  String? optionValue(String name) {
+    final int i = args.indexOf(name);
+    return (i >= 0 && i + 1 < args.length) ? args[i + 1] : null;
+  }
   // split('.').last 返回的是不带点的扩展名（jpg），列表也必须用不带点的形式
   const imageExts = ['png', 'jpg', 'jpeg', 'webp', 'bmp'];
   final firstExt =
       jsonArg.isNotEmpty ? jsonArg.first.toLowerCase().split('.').last : '';
   final isImage = imageExts.contains(firstExt);
   final pathExists = jsonArg.isNotEmpty && File(jsonArg.first).existsSync();
-  final initialJson = pathExists && !isImage ? jsonArg.first : null;
+  final inOpt = optionValue('--in');
+  final initialJson = (inOpt != null && inOpt.isNotEmpty)
+      ? inOpt
+      : (pathExists && !isImage ? jsonArg.first : null);
   // `--render` 载入 JSON 后自动出图（便于批量/自检）
   final autoRender = args.contains('--render');
   // `--generate` 传入图片路径时自动识图（软件本体的命令行入口，与 CLI 等价）
@@ -208,6 +225,10 @@ Future<void> main(List<String> args) async {
       initialImagePath: imageArg,
       autoGenerate: autoGenerate,
       autoPoster: autoPoster,
+      posterOutPath: optionValue('--out'),
+      posterScale: double.tryParse(optionValue('--scale') ?? '') ?? 2.0,
+      posterHq: optionValue('--hq'),
+      exitAfterPoster: args.contains('--exit'),
     ),
   );
 }
@@ -219,6 +240,10 @@ class OrbatApp extends StatefulWidget {
   final String? initialImagePath;
   final bool autoGenerate;
   final bool autoPoster;
+  final String? posterOutPath;
+  final double posterScale;
+  final String? posterHq;
+  final bool exitAfterPoster;
   const OrbatApp({
     super.key,
     required this.settings,
@@ -227,6 +252,10 @@ class OrbatApp extends StatefulWidget {
     this.initialImagePath,
     this.autoGenerate = false,
     this.autoPoster = false,
+    this.posterOutPath,
+    this.posterScale = 2.0,
+    this.posterHq,
+    this.exitAfterPoster = false,
   });
 
   @override
@@ -293,6 +322,10 @@ class _OrbatAppState extends State<OrbatApp> {
         initialImagePath: widget.initialImagePath,
         autoGenerate: widget.autoGenerate,
         autoPoster: widget.autoPoster,
+        posterOutPath: widget.posterOutPath,
+        posterScale: widget.posterScale,
+        posterHq: widget.posterHq,
+        exitAfterPoster: widget.exitAfterPoster,
         onToggleTheme: _toggleTheme,
         onUiStyleChanged: _refreshStyle,
       );

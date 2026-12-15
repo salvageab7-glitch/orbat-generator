@@ -22,6 +22,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  bool hidden = false;
+  for (const auto& arg : command_line_arguments) {
+    if (arg == "--hidden") {
+      hidden = true;
+      break;
+    }
+  }
+
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
@@ -31,6 +39,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Title uses Unicode escapes so MSVC's source charset never matters.
   if (!window.Create(L"\u7F16\u5236\u56FE\u751F\u6210\u5668", origin, size)) {
     return EXIT_FAILURE;
+  }
+  if (hidden) {
+    window.PrepareHidden();
   }
   window.SetQuitOnClose(true);
 

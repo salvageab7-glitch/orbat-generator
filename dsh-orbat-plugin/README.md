@@ -15,9 +15,9 @@ The plugin does **not** call an AI API or need a DeepSeek API key. The agent use
 ## Requirements
 
 - Windows x64 and a DSH Desktop build that supports Host bundles with the native `tools`, `subprocess`, and `webServer` services plus Client settings-section slots. The adapter uses DSH-injected Host APIs and has no runtime import from DSH packages; the Client page uses the installed settings and locale modules.
-- Windows x64. An existing Node.js 24+ at `C:\Program Files\nodejs\node.exe` or on `PATH` is optional: if none is found, the plugin downloads the pinned official Node.js v24.22.3 Windows x64 ZIP on first render, verifies its SHA-256, and extracts only `node.exe` plus its `LICENSE` under `%LOCALAPPDATA%\OrbatGeneratorDshPlugin\Node`. It needs no administrator rights and does not modify `PATH` or a system installation.
-- Google Chrome or Microsoft Edge for headless rendering.
-- Network access to `https://nodejs.org` for first-use runtime setup when Node 24+ is absent, and `https://spatialillusions.com/unitgenerator` during rendering. The browser imports the ORBAT JSON into that public page; review the renderer's privacy terms if your data policy changes.
+- **Rendering is local by default.** The bundle ships `poster\poster_render.exe` (a headless Flutter renderer) and renders the poster PNG offline — no Node.js, browser or network required. If a desktop ORBAT install is present next to the CLI, that app is used first (identical pixels).
+- Online legacy rendering (`--theme online`, or `auto` fallback when local rendering fails) still uses Node.js 24+ at `C:\Program Files\nodejs\node.exe` or on `PATH`; if none is found, the plugin downloads the pinned official Node.js v24.22.3 Windows x64 ZIP on first online render, verifies its SHA-256, and extracts only `node.exe` plus its `LICENSE` under `%LOCALAPPDATA%\OrbatGeneratorDshPlugin\Node`. It needs no administrator rights and does not modify `PATH` or a system installation.
+- Online legacy rendering also needs Google Chrome or Microsoft Edge and access to `https://nodejs.org` (first online use) plus `https://spatialillusions.com/unitgenerator`. Local poster rendering needs none of these.
 
 The DSH subprocess adapter starts the fixed validation CLI and Node renderer directly with explicit argument vectors (no shell command construction), using a small environment allowlist. It does not forward `DEEPSEEK_API_KEY`; CLI settings and browser profiles are isolated under `%LOCALAPPDATA%\OrbatGeneratorDshPlugin` so the plugin does not read or rewrite the desktop app's own settings. Input JSON is limited to 10 MiB. Output defaults to `编制插件产物仓库` under the current session workspace; a non-empty absolute Windows directory in **Settings → ORBAT** overrides it, and the default falls back to `Documents\ORBAT Generator` then `%LOCALAPPDATA%\OrbatGeneratorDshPlugin\Output` when needed. A configured custom directory fails clearly rather than silently writing elsewhere.
 
@@ -94,9 +94,8 @@ This is the `0.3.8-beta` public release bundle, built for the DSH `0.2.2-rc.5` p
 ## 依赖
 
 - Windows x64，以及支持 Host bundle 和原生 `tools`、`subprocess`、`webServer` 服务及 Client settings-section slot 的 DSH Desktop。适配层使用 DSH 注入的 Host API，不在运行时导入 DSH 包。
-- Windows x64。系统中已有的 Node.js 24+（如 `C:\Program Files\nodejs\node.exe` 或 PATH）不是必需条件：若未找到兼容版本，插件会在首次出图时从 Node.js 官方站点下载固定的 v24.22.3 Windows x64 ZIP，校验 SHA-256 后仅提取 `node.exe` 和其 `LICENSE`，保存在 `%LOCALAPPDATA%\OrbatGeneratorDshPlugin\Node`。无需管理员权限，也不会修改 PATH 或系统安装。
-- Google Chrome 或 Microsoft Edge，用于无头渲染。
-- 若缺少 Node 24+，首次运行需访问 `https://nodejs.org`；出图时还需访问 `https://spatialillusions.com/unitgenerator`。浏览器会把 ORBAT JSON 导入该公开页面；若数据策略有变化，请重新核对渲染器隐私条款。
+- **默认本地出图**：插件包内自带 `poster\poster_render.exe`（无头 Flutter 渲染器），离线出海报 PNG，不需要 Node.js、浏览器或网络；若 CLI 同级有已安装的桌面版，则优先用桌面版（像素一致）。
+- **线上兼容出图**（`--theme online`，或 `auto` 本地失败回退）才需要：Node.js 24+（缺失时自动下载固定 v24.22.3 到 `%LOCALAPPDATA%\OrbatGeneratorDshPlugin\Node`）、Chrome/Edge，以及 `https://spatialillusions.com/unitgenerator`；首次还需 `https://nodejs.org`。浏览器会把 ORBAT JSON 导入该公开页面，请按数据策略核对隐私条款。
 
 DSH 子进程适配器通过固定 argv 分别启动校验 CLI 和 Node renderer，不经过 shell，并只传递少量明确允许的环境变量，不转发 `DEEPSEEK_API_KEY`。CLI 配置与浏览器临时profile隔离在 `%LOCALAPPDATA%\OrbatGeneratorDshPlugin`，不会读取或改写桌面应用自身的设置。输入 JSON 上限为 10 MiB。输出默认保存至当前会话工作区下的 `编制插件产物仓库`；在 **设置 → 编制图** 中填写的绝对目录优先，默认目录不可写时才回退到 `Documents\ORBAT Generator`，再回退到 `%LOCALAPPDATA%\OrbatGeneratorDshPlugin\Output`。自定义目录不可用时会明确失败。
 

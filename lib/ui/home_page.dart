@@ -55,6 +55,10 @@ class HomePage extends StatefulWidget {
   final String? initialImagePath;
   final bool autoGenerate;
   final bool autoPoster;
+  final String? posterOutPath;
+  final double posterScale;
+  final String? posterHq;
+  final bool exitAfterPoster;
   final VoidCallback onToggleTheme;
   final VoidCallback onUiStyleChanged;
 
@@ -68,6 +72,10 @@ class HomePage extends StatefulWidget {
     this.initialImagePath,
     this.autoGenerate = false,
     this.autoPoster = false,
+    this.posterOutPath,
+    this.posterScale = 2.0,
+    this.posterHq,
+    this.exitAfterPoster = false,
   });
 
   @override
@@ -1124,6 +1132,10 @@ class _HomePageState extends State<HomePage> {
       _snack(tr('还没有可出图的编制数据'));
       return;
     }
+    // 无头模式（--poster --out …）：不弹窗、不提示、不落 JSON 副本，写完即退出。
+    final bool headless = widget.posterOutPath != null &&
+        widget.posterOutPath!.trim().isNotEmpty;
+    final String? hq = headless ? widget.posterHq : _structureHq;
     setState(() {
       _busy = true;
       _step = 2;
@@ -1131,19 +1143,24 @@ class _HomePageState extends State<HomePage> {
       _renderProgress = 0.15;
       _renderElapsed = Duration.zero;
     });
-    _appendLog('本地出图开始（海报风，2× 白底）…');
+    _appendLog('本地出图开始（海报风，${widget.posterScale}× 白底）…');
     try {
-      final cap = await _capturePosterPng(tree);
+      final cap = await _capturePosterPng(
+        tree,
+        withDialog: !headless,
+        scaleOverride: headless ? widget.posterScale : null,
+        hqName: hq,
+      );
       final String base = _defaultOutputBase();
-      // 与线上模式对齐：勾了 JSON 就一起落盘（编辑页内容为准）。
-      if (widget.settings.emitJson) {
+      // 与线上模式对齐：勾了 JSON 就一起落盘（编辑页内容为准）。无头输出不写。
+      if (!headless && widget.settings.emitJson) {
         final String jsonPath = '$base.json';
         await File(jsonPath).writeAsString(
           _jsonText.isNotEmpty ? _jsonText : normalizeTreeJson(tree),
         );
         _appendLog('JSON 已保存：$jsonPath');
       }
-      final String path = '$base.png';
+      final String path = headless ? widget.posterOutPath!.trim() : '$base.png';
       await File(path).writeAsBytes(cap.bytes);
       if (mounted) {
         setState(() {
@@ -1155,25 +1172,29 @@ class _HomePageState extends State<HomePage> {
           _renderProgress = 1.0;
           _renderStageName = '完成';
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 12),
-            content: Text('已保存：$path'),
-            action: SnackBarAction(
-              label: tr('打开文件夹'),
-              onPressed: _openArchiveDir,
+        if (!headless) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 12),
+              content: Text('已保存：$path'),
+              action: SnackBarAction(
+                label: tr('打开文件夹'),
+                onPressed: _openArchiveDir,
+              ),
             ),
-          ),
-        );
+          );
+        }
       }
       _appendLog('本地出图 PNG：$path（${cap.width}×${cap.height}）');
+      if (widget.exitAfterPoster) exit(0);
     } catch (e) {
       if (mounted) {
         setState(() => _renderStageName = '失败');
       }
       _appendLog('出图失败：$e');
-      _snack('海报出图失败：$e');
+      if (!headless) _snack('海报出图失败：$e');
+      if (widget.exitAfterPoster) exit(2);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1185,6 +1206,8 @@ class _HomePageState extends State<HomePage> {
   Future<({Uint8List bytes, int width, int height})> _capturePosterPng(
     OrbatNode tree, {
     bool withDialog = true,
+    double? scaleOverride,
+    String? hqName,
   }) async {
     // 预热军标，避免截图时图片还没解码。
     for (final String asset in kBattleOrderSymbolAssets.values) {
@@ -1192,7 +1215,7 @@ class _HomePageState extends State<HomePage> {
     }
     // 先算出海报自然尺寸，再按视口等比缩小到一个能完整绘制的框里；
     // 截图时用更高的 pixelRatio 补回分辨率（等价于 2× 自然尺寸）。
-    final Size content = posterContentSize(tree, hqName: _structureHq);
+    final Size content = posterContentSize(tree, hqName: hqName);
     const double maxW = 1400;
     const double maxH = 900;
     final double s = math.min(
@@ -1219,7 +1242,7 @@ class _HomePageState extends State<HomePage> {
                 height: content.height,
                 child: Material(
                   color: Colors.white,
-                  child: PosterExportView(root: tree, hqName: _structureHq),
+                  child: PosterExportView(root: tree, hqName: hqName),
                 ),
               ),
             ),
@@ -1261,7 +1284,7 @@ class _HomePageState extends State<HomePage> {
       if (boundary == null) throw StateError('布局未完成');
       final Size sz = boundary.size;
       // 目标 2× 自然尺寸；内容很大时按总像素上限（约 40MP）回退。
-      double ratio = 2.0 / s;
+      double ratio = (scaleOverride ?? 2.0) / s;
       ratio =
           math.min(ratio, math.sqrt(40e6 / math.max(1, sz.width * sz.height)));
       ratio = ratio.clamp(1.0, 6.0);
